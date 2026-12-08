@@ -2,22 +2,46 @@
 
 Tài liệu này dành cho người deploy. Cách chạy ở máy xem [README.md](README.md).
 
-## Một database duy nhất
+## Ba môi trường
 
-Nhóm dùng **một database Supabase duy nhất**, chính là database đang có, vừa làm production
-cho Railway vừa là nơi dữ liệu thật nằm. Không tạo database thứ hai.
+| Môi trường | Ai dùng | Profile | Database | Backend chạy ở | Deploy từ nhánh |
+| --- | --- | --- | --- | --- | --- |
+| Local | Từng dev | `local` | H2 file `./.local-data` trên máy | Máy dev | (không deploy) |
+| Staging | Dev ráp code, nhóm test | `supabase` | Project Supabase **Staging**, dữ liệu thử | Railway, environment `staging` | `develop` |
+| Production | Demo, người dùng thật | `supabase` | Project Supabase `CAPSTONE` (`rtjwehaefpzxrvxorvkn`) | Railway, environment `production` | `main` |
 
-| Môi trường | Profile | Database |
-| --- | --- | --- |
-| Máy cá nhân | `local` | H2 file `./.local-data`, nằm trên máy mỗi người |
-| Production | `supabase` | Supabase của nhóm |
+Staging và Production chạy **cùng một code và cùng profile `supabase`**. Chúng chỉ khác nhau ở
+bộ biến môi trường trong Railway: chuỗi kết nối Supabase, khoá JWT, CORS. Code không cần biết
+mình đang ở môi trường nào.
 
-**Lập trình hằng ngày thì chạy profile `local`.** Đây không phải lời khuyên cho vui:
-chỉ còn một database thật, nên mọi thứ bạn làm khi nối thẳng vào nó đều đụng vào dữ liệu
-production. Xoá một bản ghi để thử là mất thật. Chạy một migration nửa vời là cả nhóm
-và buổi demo cùng chịu. H2 ở máy hỏng thì xoá thư mục `.local-data` làm lại, không ai biết.
+Schema của hai database luôn giống nhau mà không phải sao chép tay: mỗi lần backend khởi động,
+Flyway tự chạy các migration còn thiếu. Database Staging mới tạo chỉ cần chạy
+[`scripts/supabase-bootstrap.sql`](scripts/supabase-bootstrap.sql) một lần, khởi động backend là có đủ bảng.
 
-Chỉ nối vào Supabase khi thật sự cần kiểm tra dữ liệu thật, và khi đó **chỉ đọc**.
+**Lập trình hằng ngày thì chạy profile `local`.** Cần Postgres thật (ví dụ các bảng dùng `JSONB`
+mà H2 không có) thì trỏ `.env` vào **Staging**, không bao giờ vào Production. Trên Production,
+xoá một bản ghi để thử là mất thật, chạy một migration nửa vời là cả nhóm và buổi demo cùng chịu.
+
+### Dựng Staging lần đầu
+
+1. **Supabase**: tạo project mới tên `5bros-staging`, cùng region với Production
+   (`ap-southeast-1`). Lưu mật khẩu database vào trình quản lý mật khẩu, không dán vào chat.
+2. Mở **SQL Editor** của project Staging, chạy nội dung file `scripts/supabase-bootstrap.sql`.
+3. **Railway**: trong project hiện có, tạo environment mới tên `staging`
+   (Settings → Environments → New Environment, chọn *Duplicate* `production`).
+   Ở service backend của environment này, chọn nhánh deploy là `develop`.
+4. Đổi các biến của environment `staging` theo bảng dưới, rồi deploy. Flyway tự tạo bảng.
+5. **Settings → Networking → Generate Domain** để lấy domain Staging, đưa cho FE.
+
+| Biến | Staging khác Production ở chỗ |
+| --- | --- |
+| `SUPABASE_DB_URL`, `SUPABASE_DB_USERNAME`, `SUPABASE_DB_PASSWORD` | Lấy từ nút **Connect** của project Staging (Session pooler, cổng `5432`) |
+| `AUTH_JWT_SECRET` | **Sinh khoá mới**, không dùng chung với Production, để token Staging không đăng nhập được Production |
+| `BOOTSTRAP_ADMIN_ENABLED` | `true` cho lần chạy đầu để tạo admin trong database trống, chạy xong đổi lại `false` |
+| `CORS_ALLOWED_ORIGINS` | Domain preview của Vercel (`https://frontendcapstone-*.vercel.app`) và `http://localhost:5173` |
+
+Khi Staging đã chạy, có thể bỏ domain preview khỏi `CORS_ALLOWED_ORIGINS` của Production:
+preview FE trỏ vào Staging nên Production chỉ cần domain chính.
 
 ## Biến môi trường đặt trong Railway
 
