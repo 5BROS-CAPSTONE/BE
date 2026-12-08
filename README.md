@@ -31,7 +31,7 @@ src/main/resources/
 └── db/migration/
     ├── common/      # Bảng tài khoản, role và phiên đăng nhập
     └── postgresql/  # Bảo vệ schema trên PostgreSQL/Supabase
-supabase/migrations/ # Khởi tạo role kết nối và schema, chạy một lần bởi quản trị DB
+scripts/supabase-bootstrap.sql # Khởi tạo role kết nối và schema cho database mới, chạy một lần bởi quản trị DB
 src/test/java/       # Kiểm tra API qua Spring Security và database thực của test
 docs/auth.http       # Request mẫu cho IntelliJ HTTP Client
 ```
@@ -98,7 +98,7 @@ Run Configuration/biến môi trường. Biến môi trường có ưu tiên cao
 2. Cấu hình hiện tại dùng **Session pooler, cổng 5432** với host
    `aws-0-ap-southeast-1.pooler.supabase.com` và username
    `postgres.rtjwehaefpzxrvxorvkn`, theo thông tin Connect của project.
-3. Với database mới, quản trị DB chạy SQL trong `supabase/migrations` một lần để tạo
+3. Với database mới, quản trị DB chạy `scripts/supabase-bootstrap.sql` một lần để tạo
    role `fivebros_backend` và schema riêng `app` dùng lưu lịch sử migration. Mật khẩu
    không nằm trong migration.
 4. Đặt mật khẩu role `postgres` trong `SUPABASE_DB_PASSWORD` ở file `.env` trên máy chạy BE;

@@ -5,8 +5,8 @@
 
 # symbolic-ref cũng đúng trên nhánh chưa có commit nào, khác với rev-parse.
 branch=$(git symbolic-ref --short HEAD 2>/dev/null)
-if [ "$branch" = "main" ]; then
-  echo "✗ Đang ở nhánh main. Mọi thay đổi phải đi qua nhánh cá nhân rồi mở Pull Request."
+if [ "$branch" = "main" ] || [ "$branch" = "develop" ]; then
+  echo "✗ Đang ở nhánh $branch. Mọi thay đổi phải đi qua nhánh cá nhân rồi mở Pull Request."
   echo "  Chạy: git switch -c <tên-của-bạn>   rồi commit lại."
   exit 1
 fi
