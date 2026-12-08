@@ -1,0 +1,31 @@
+name: Main source guard
+
+# Production (main) chỉ nhận code đã qua Staging (develop).
+# Job "main-source-guard" được đặt là status check bắt buộc trong ruleset của main:
+# PR vào main từ nhánh khác develop sẽ đỏ và nút Merge bị khoá.
+
+on:
+  pull_request:
+    branches: [main]
+    # edited: chạy lại khi ai đó đổi nhánh đích của PR sang main.
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  main-source-guard:
+    name: main-source-guard
+    runs-on: ubuntu-latest
+    steps:
+      - name: PR vào main phải đến từ develop
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          if [ "$HEAD_REF" = "develop" ] && [ "$HEAD_REPO" = "$BASE_REPO" ]; then
+            echo "✓ PR đến từ develop."
+          else
+            echo "::error::PR vào main chỉ được mở từ nhánh develop. Hãy đổi nhánh đích của PR này sang develop."
+            exit 1
+          fi

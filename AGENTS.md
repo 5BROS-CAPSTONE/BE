@@ -28,12 +28,12 @@ Nó là lưới an toàn, không thay cho việc tự chạy `verify` ở trên.
 
 ## Tuyệt đối không
 
-- **Không sửa trực tiếp trên `main`.** Làm trên nhánh mang tên thành viên (`phat`, `duy`). `main` có ruleset chặn push thẳng.
+- **Không sửa trực tiếp trên `main` hay `develop`.** Làm trên nhánh mang tên thành viên (`phat`, `duy`). Hai nhánh này có ruleset chặn push thẳng.
 - **Không commit `.env`**, mật khẩu, khoá JWT, chuỗi kết nối Supabase, hay dán chúng vào code, test, ảnh chụp, file `.http`. Cấu hình mới thì thêm vào `.env.example` với **giá trị trống**.
 - **Không trả entity thẳng từ controller.** Luôn qua DTO — entity chứa password hash.
-- **Nhóm chỉ có một database: Supabase.** Backend ở máy chạy profile `supabase`, nối thẳng vào
-  database thật, nên mọi thao tác thêm/sửa/xoá là thật — cân nhắc trước khi gõ. Muốn thử nghiệm thoải
-  mái thì đổi tạm sang profile `local` (H2 trên máy), xong nhớ đổi lại.
+- **Không nối máy cá nhân vào Supabase Production.** Có ba môi trường: Local (H2), Staging (Supabase
+  riêng, dữ liệu thử) và Production (dữ liệu thật). Cần Postgres thật để thử thì dùng Staging, đặt
+  chuỗi kết nối Staging trong `.env`. Mọi thao tác thêm/sửa/xoá trên Production là thật.
 - **Không sửa file migration Flyway đã chạy.** Đổi schema thì **thêm file migration mới**; sửa file cũ làm hỏng checksum và vỡ database của cả nhóm.
 - **Không đổi `ddl-auto`.** Đang là `validate` và phải giữ nguyên; schema do Flyway quản.
 - **Không tự nâng version Spring Boot hay dependency khác** khi không được yêu cầu. Dependabot đã lo.
@@ -73,8 +73,8 @@ Mỗi endpoint mới hoặc thay đổi luật nghiệp vụ phải kèm test. T
 ## Quy trình đưa code lên
 
 ```bash
-git switch phat                 # hoặc nhánh của bạn; KHÔNG phải main
-git merge origin/main
+git switch phat                 # hoặc nhánh của bạn; KHÔNG phải main hay develop
+git merge origin/develop
 # ... sửa code, viết test ...
 ./mvnw spotless:apply
 ./mvnw --batch-mode clean verify
@@ -83,11 +83,22 @@ git commit -m "feat(...): ..."
 git push
 ```
 
-Rồi mở Pull Request vào `main`.
+Rồi mở Pull Request **vào `develop`**, không phải `main`. Merge vào `develop` thì Railway tự deploy
+lên Staging. Khi Staging đã thử ổn, dev lead mở Pull Request từ `develop` vào `main` để lên Production.
+Mọi lần merge chọn **"Create a merge commit"**.
+PR vào `main` từ nhánh khác `develop` bị check `main-source-guard` chặn; Dependabot cũng mở PR vào `develop`.
+
+```text
+nhánh cá nhân ──PR──▶ develop (Staging) ──PR──▶ main (Production)
+```
+
+Migration Flyway mới vì vậy luôn chạy trên Staging trước. Lỗi ở Staging thì vẫn còn kịp thêm
+migration sửa trước khi lên Production.
 
 ## Môi trường
 
 - Cần **Java 21**. Không cần cài PostgreSQL hay Docker để chạy local.
 - Profile mặc định là `local`, dùng H2 file `./.local-data/fivebros` ở chế độ PostgreSQL. Chạy: `./mvnw spring-boot:run`.
-- Supabase của nhóm là **production**, không phải sân tập. Cách deploy ở [DEPLOY.md](DEPLOY.md).
+- Ba môi trường Local / Staging / Production và cách trỏ vào từng cái ở [DEPLOY.md](DEPLOY.md).
+  Supabase Production không phải sân tập; sân tập là Staging.
 - API mặc định ở `http://localhost:8080/api/v1`, Swagger UI ở `/swagger-ui.html`.
