@@ -86,6 +86,7 @@ git push
 Rồi mở Pull Request **vào `develop`**, không phải `main`. Merge vào `develop` thì Railway tự deploy
 lên Staging. Khi Staging đã thử ổn, dev lead mở Pull Request từ `develop` vào `main` để lên Production.
 Mọi lần merge chọn **"Create a merge commit"**.
+PR vào `main` từ nhánh khác `develop` bị check `main-source-guard` chặn; Dependabot cũng mở PR vào `develop`.
 
 ```text
 nhánh cá nhân ──PR──▶ develop (Staging) ──PR──▶ main (Production)
