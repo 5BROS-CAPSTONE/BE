@@ -38,10 +38,9 @@ xoá một bản ghi để thử là mất thật, chạy một migration nửa 
 | `SUPABASE_DB_URL`, `SUPABASE_DB_USERNAME`, `SUPABASE_DB_PASSWORD` | Lấy từ nút **Connect** của project Staging (Session pooler, cổng `5432`) |
 | `AUTH_JWT_SECRET` | **Sinh khoá mới**, không dùng chung với Production, để token Staging không đăng nhập được Production |
 | `BOOTSTRAP_ADMIN_ENABLED` | `true` cho lần chạy đầu để tạo admin trong database trống, chạy xong đổi lại `false` |
-| `CORS_ALLOWED_ORIGINS` | Domain preview của Vercel (`https://frontendcapstone-*.vercel.app`) và `http://localhost:5173` |
+| `CORS_ALLOWED_ORIGINS` | Domain FE Staging trên Cloudflare (`https://smartdronehub-fe-staging.<ten-tai-khoan>.workers.dev`) và `http://localhost:5173` |
 
-Khi Staging đã chạy, có thể bỏ domain preview khỏi `CORS_ALLOWED_ORIGINS` của Production:
-preview FE trỏ vào Staging nên Production chỉ cần domain chính.
+Production chỉ cần domain FE Production: FE Staging trỏ vào backend Staging.
 
 ## Biến môi trường đặt trong Railway
 
@@ -60,7 +59,7 @@ preview FE trỏ vào Staging nên Production chỉ cần domain chính.
 | `BOOTSTRAP_ADMIN_EMAIL` | email admin | Không dùng tới khi biến trên là `false` |
 | `BOOTSTRAP_ADMIN_PASSWORD` | mật khẩu mạnh | Không dùng tới khi biến trên là `false` |
 | `BOOTSTRAP_ADMIN_NAME` | `5BROS Administrator` | |
-| `CORS_ALLOWED_ORIGINS` | `https://frontendcapstone-eight.vercel.app,https://frontendcapstone-*.vercel.app,http://localhost:5173` | Ngăn bằng dấu phẩy. Chấp nhận `*` |
+| `CORS_ALLOWED_ORIGINS` | `https://smartdronehub-fe.<ten-tai-khoan>.workers.dev,http://localhost:5173` | Ngăn bằng dấu phẩy. Chấp nhận `*` |
 | `DB_POOL_SIZE` | `5` | Supabase bản free giới hạn số kết nối |
 | `API_DOCS_ENABLED` | `true` | Phải bật vì healthcheck gọi `/v3/api-docs` |
 
@@ -121,18 +120,13 @@ sửa file migration đã chạy, chỉ thêm file mới.
 **`Connection refused` hoặc treo lúc khởi động** — dùng nhầm chuỗi Direct connection.
 Phải dùng **Session pooler** cổng `5432`.
 
-**FE gọi API bị chặn CORS** — `CORS_ALLOWED_ORIGINS` thiếu domain Vercel.
-Vercel sinh một domain preview mới cho mỗi pull request, nên khai báo thêm dạng mẫu
-`https://frontendcapstone-*.vercel.app`.
+**FE gọi API bị chặn CORS** — `CORS_ALLOWED_ORIGINS` thiếu domain FE trên Cloudflare.
+Mở Worker trên dashboard Cloudflare, tab **Settings → Domains & Routes** để xem domain đúng,
+rồi thêm nguyên văn (có `https://`, không có `/` ở cuối). Mỗi backend chỉ cần domain của bản FE
+trỏ vào nó: Production nhận `smartdronehub-fe`, Staging nhận `smartdronehub-fe-staging`.
 
-Lưu ý: Spring đổi `*` thành `.*`, tức là nó **vượt qua cả dấu chấm**. Mẫu trên khớp luôn
-`https://frontendcapstone-bat-ky-ai.vercel.app`, mà `vercel.app` là tên miền dùng chung nên
-ai cũng tạo được project tên như vậy. Muốn chặt hơn thì gắn thêm phần cố định của tài khoản
-Vercel: `https://frontendcapstone-*-<ten-tai-khoan>-projects.vercel.app`.
-
-Rủi ro thực tế thấp vì `setAllowCredentials(false)` — trình duyệt không gửi cookie kèm, và
-token nằm trong bộ nhớ trang nên web lạ không đọc được. Đây là chuyện nới rộng hơn mức cần,
-không phải lỗ hổng chiếm tài khoản.
+Nên ghi domain đầy đủ, đừng dùng `*`: Spring đổi `*` thành `.*`, tức là nó **vượt qua cả dấu
+chấm**, và `workers.dev` là tên miền dùng chung nên ai cũng tạo được Worker tên gần giống.
 
 Origin **không bao giờ chứa đường dẫn**: trang `https://x.vn/admin` gửi `Origin: https://x.vn`.
 Nên đừng thêm `/**` vào cuối, thêm vào là chặn sạch. Thêm site mới thì thêm một domain nữa,
