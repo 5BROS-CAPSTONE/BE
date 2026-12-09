@@ -38,7 +38,7 @@ xoá một bản ghi để thử là mất thật, chạy một migration nửa 
 | `SUPABASE_DB_URL`, `SUPABASE_DB_USERNAME`, `SUPABASE_DB_PASSWORD` | Lấy từ nút **Connect** của project Staging (Session pooler, cổng `5432`) |
 | `AUTH_JWT_SECRET` | **Sinh khoá mới**, không dùng chung với Production, để token Staging không đăng nhập được Production |
 | `BOOTSTRAP_ADMIN_ENABLED` | `true` cho lần chạy đầu để tạo admin trong database trống, chạy xong đổi lại `false` |
-| `CORS_ALLOWED_ORIGINS` | Domain FE Staging trên Cloudflare (`https://smartdronehub-fe-staging.<ten-tai-khoan>.workers.dev`) và `http://localhost:5173` |
+| `CORS_ALLOWED_ORIGINS` | Domain FE Staging trên Cloudflare (`https://stg.smartdronehub.workers.dev`) và `http://localhost:5173` |
 
 Production chỉ cần domain FE Production: FE Staging trỏ vào backend Staging.
 
@@ -59,7 +59,7 @@ Production chỉ cần domain FE Production: FE Staging trỏ vào backend Stagi
 | `BOOTSTRAP_ADMIN_EMAIL` | email admin | Không dùng tới khi biến trên là `false` |
 | `BOOTSTRAP_ADMIN_PASSWORD` | mật khẩu mạnh | Không dùng tới khi biến trên là `false` |
 | `BOOTSTRAP_ADMIN_NAME` | `5BROS Administrator` | |
-| `CORS_ALLOWED_ORIGINS` | `https://smartdronehub-fe.<ten-tai-khoan>.workers.dev,http://localhost:5173` | Ngăn bằng dấu phẩy. Chấp nhận `*` |
+| `CORS_ALLOWED_ORIGINS` | `https://app.smartdronehub.workers.dev,http://localhost:5173` | Ngăn bằng dấu phẩy. Chấp nhận `*` |
 | `DB_POOL_SIZE` | `5` | Supabase bản free giới hạn số kết nối |
 | `API_DOCS_ENABLED` | `true` | Phải bật vì healthcheck gọi `/v3/api-docs` |
 
@@ -123,7 +123,7 @@ Phải dùng **Session pooler** cổng `5432`.
 **FE gọi API bị chặn CORS** — `CORS_ALLOWED_ORIGINS` thiếu domain FE trên Cloudflare.
 Mở Worker trên dashboard Cloudflare, tab **Settings → Domains & Routes** để xem domain đúng,
 rồi thêm nguyên văn (có `https://`, không có `/` ở cuối). Mỗi backend chỉ cần domain của bản FE
-trỏ vào nó: Production nhận `smartdronehub-fe`, Staging nhận `smartdronehub-fe-staging`.
+trỏ vào nó: Production nhận `https://app.smartdronehub.workers.dev`, Staging nhận `https://stg.smartdronehub.workers.dev`.
 
 Nên ghi domain đầy đủ, đừng dùng `*`: Spring đổi `*` thành `.*`, tức là nó **vượt qua cả dấu
 chấm**, và `workers.dev` là tên miền dùng chung nên ai cũng tạo được Worker tên gần giống.
