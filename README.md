@@ -9,7 +9,6 @@ theo mô hình nội bộ: Admin tạo tài khoản và cấp role trực tiếp
 - Java 21, Spring Boot 4.1.1, Maven Wrapper.
 - Spring Security: BCrypt, JWT HS256 và phân quyền theo role/permission.
 - Spring Data JPA, Supabase PostgreSQL, Flyway.
-- H2 cho môi trường local và kiểm thử độc lập.
 - springdoc-openapi 3.1.1, Swagger UI và tài liệu OpenAPI với JWT Bearer.
 
 ## Cấu trúc code
@@ -76,7 +75,7 @@ Trong IntelliJ, mở `pom.xml` dưới dạng Maven project và đặt Project S
 
 | Lệnh | Tác dụng |
 |---|---|
-| `./mvnw spring-boot:run` | Chạy server (profile `local`, H2, không cần Postgres) |
+| `./mvnw spring-boot:run` | Chạy server trên database Staging (cần `.env`) |
 | `./mvnw spotless:apply` | Tự format code theo Palantir Java Format |
 | `./mvnw clean verify` | Build + test + `spotless:check` (CI chạy lệnh này) |
 | `./mvnw test` | Chỉ chạy test |
@@ -141,14 +140,10 @@ Sau khi đổi rule, build và khởi động lại BE rồi tải lại Swagger
 Sau khi Admin đã được tạo, đặt `BOOTSTRAP_ADMIN_ENABLED=false`.
 Bootstrap giữ nguyên tài khoản Admin đã tồn tại, không đặt lại mật khẩu mỗi lần chạy.
 
-### Chạy với H2
+### Chạy ở máy
 
-```powershell
-.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--spring.profiles.active=local"
-```
-
-H2 lưu dữ liệu ở `.local-data/`. Thiết lập biến bootstrap ở trên nếu cần Admin local.
-Nếu profile local không có khóa JWT được cấu hình, ứng dụng sinh khóa tạm mỗi lần chạy.
+Copy `.env.example` thành `.env`, điền mật khẩu database Staging và `AUTH_JWT_SECRET`, rồi chạy
+`.\mvnw.cmd spring-boot:run`. Dữ liệu là dữ liệu Staging dùng chung với cả nhóm.
 
 ## API
 
@@ -271,7 +266,16 @@ accessToken sau login và userId sau tạo tài khoản để dùng trong các r
 java -jar target/backend-0.0.1-SNAPSHOT.jar
 ```
 
-Các test mặc định dùng H2 trong bộ nhớ và tắt việc đọc `.env`. Kiểm tra gồm quyền của
+Test chạy trên **server PostgreSQL của Supabase Staging**, không dùng H2. Mỗi lần chạy, `TestDatabase`
+tạo một database tạm `fivebros_test_<giây>_<ngẫu nhiên>` trên server đó, Flyway dựng đủ bảng (kể cả 58 bảng
+ERD V3), chạy xong thì xoá. Database `postgres` mà bản Staging đang dùng không bị đụng tới, nên test vẫn được
+xoá dữ liệu thoải mái trước mỗi case.
+
+Làm một lần cho mỗi máy: copy `.env.test.example` thành `.env.test` rồi điền mật khẩu database Staging (hỏi dev
+lead). Test không đọc `.env`, và tự dừng nếu user không phải của project Staging. Trên CI, ba biến
+`STAGING_DB_URL`, `STAGING_DB_USERNAME`, `STAGING_DB_PASSWORD` lấy từ GitHub Secrets.
+
+Kiểm tra gồm quyền của
 cả sáu role, Admin tạo tài khoản kèm role để đăng nhập ngay, chặn các route đăng ký/duyệt
 đã gỡ, email trùng, validation mật khẩu 8 ký tự và giới hạn 72 byte UTF-8, JWT sai/hết hạn,
 logout/tự đổi mật khẩu/reset mật khẩu/khóa tài khoản thu hồi phiên, đổi role trên JWT đã cấp, và bảo vệ
@@ -283,17 +287,3 @@ kiểm tra Flyway có thể validate/chạy lại mà không áp dụng migratio
 Các test Swagger kiểm tra UI, JSON/YAML, JWT Bearer, schema tạo tài khoản/role/mật khẩu,
 và việc gỡ toàn bộ endpoint/schema đăng ký hoặc duyệt.
 
-Có thể chạy các test API trên PostgreSQL bằng các tham số dưới đây; test nâng cấp H2
-vẫn chạy riêng. Dùng database kiểm thử riêng vì các test xóa tài khoản và phiên trước
-mỗi case. Database cần role `fivebros_backend`; tài khoản migration cần quyền DDL,
-tài khoản JDBC cần quyền đọc/ghi các bảng auth và được RLS cho phép.
-
-```powershell
-.\mvnw.cmd test `
-  "-Dspring.datasource.url=$env:FIVEBROS_TEST_DB_URL" `
-  "-Dspring.datasource.username=$env:FIVEBROS_TEST_DB_USERNAME" `
-  "-Dspring.datasource.password=$env:FIVEBROS_TEST_DB_PASSWORD" `
-  "-Dspring.datasource.driver-class-name=org.postgresql.Driver" `
-  "-Dspring.flyway.user=$env:FIVEBROS_TEST_MIGRATION_USERNAME" `
-  "-Dspring.flyway.password=$env:FIVEBROS_TEST_MIGRATION_PASSWORD"
-```

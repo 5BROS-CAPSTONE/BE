@@ -4,7 +4,7 @@ spring:
   application:
     name: fivebros-backend
   profiles:
-    default: local
+    default: supabase
   jpa:
     open-in-view: false
     hibernate:

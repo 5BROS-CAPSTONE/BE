@@ -30,4 +30,9 @@ jobs:
           cache: maven
 
       - name: Run tests
+        # Test tạo database tạm fivebros_test_* trên server Supabase Staging rồi xoá (xem TestDatabase).
+        env:
+          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
+          STAGING_DB_USERNAME: ${{ secrets.STAGING_DB_USERNAME }}
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
         run: ./mvnw --batch-mode --no-transfer-progress clean verify

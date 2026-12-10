@@ -1,9 +1,11 @@
+# URL, user, mật khẩu do TestDatabase điền vào: database tạm trên server Supabase Staging.
 spring:
   datasource:
-    url: jdbc:h2:mem:fivebros-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
-    username: sa
-    password: ""
-    driver-class-name: org.h2.Driver
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      # Session Pooler của Supabase Free giới hạn số kết nối; hai context test chạy song song.
+      maximum-pool-size: 3
+      minimum-idle: 0
 
 app:
   bootstrap-admin:

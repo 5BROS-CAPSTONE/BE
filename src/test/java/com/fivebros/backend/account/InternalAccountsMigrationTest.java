@@ -11,17 +11,20 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
+import com.fivebros.backend.support.TestDatabase;
+
 class InternalAccountsMigrationTest {
 
     @Test
     void upgradePreservesDataAndLocksLegacyRegistrationsWithoutChangingActiveAccounts() {
-        String url = "jdbc:h2:mem:migration-" + UUID.randomUUID()
-                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
-        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(url, "sa", "", true);
+        TestDatabase database = TestDatabase.create();
+        SingleConnectionDataSource dataSource =
+                new SingleConnectionDataSource(database.url(), database.username(), database.password(), true);
         try {
             verifyUpgrade(dataSource);
         } finally {
             dataSource.destroy();
+            database.drop();
         }
     }
 
@@ -37,10 +40,10 @@ class InternalAccountsMigrationTest {
         db.update("INSERT INTO app.user_roles (user_id, role) VALUES (?, 'ADMIN')", adminId);
         db.update("""
                 INSERT INTO app.auth_sessions (id, user_id, created_at, expires_at)
-                VALUES (?, ?, CURRENT_TIMESTAMP, DATEADD('MINUTE', 30, CURRENT_TIMESTAMP))
+                VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '30 minutes')
                 """, activeSessionId, adminId);
         assertThat(flyway(dataSource, "20261014120000").migrate().migrationsExecuted)
-                .isEqualTo(2);
+                .isEqualTo(4);
 
         UUID pendingId = UUID.randomUUID();
         UUID rejectedId = UUID.randomUUID();
@@ -52,7 +55,7 @@ class InternalAccountsMigrationTest {
                     """, id, id + "@example.test", id.equals(pendingId) ? "PENDING" : "REJECTED");
             db.update("""
                     INSERT INTO public.auth_sessions (id, user_id, created_at, expires_at)
-                    VALUES (?, ?, CURRENT_TIMESTAMP, DATEADD('MINUTE', 30, CURRENT_TIMESTAMP))
+                    VALUES (?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP + INTERVAL '30 minutes')
                     """, UUID.randomUUID(), id);
         }
         db.update("""
@@ -121,7 +124,7 @@ class InternalAccountsMigrationTest {
                 .dataSource(dataSource)
                 .defaultSchema("app")
                 .schemas("app")
-                .locations("classpath:db/migration/common", "classpath:db/migration/h2")
+                .locations("classpath:db/migration/common", "classpath:db/migration/postgresql")
                 .sqlMigrationPrefix("")
                 .sqlMigrationSeparator("_")
                 .target(target)
