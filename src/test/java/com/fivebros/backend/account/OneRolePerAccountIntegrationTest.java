@@ -47,7 +47,7 @@ class OneRolePerAccountIntegrationTest extends ApiIntegrationTest {
                                 "password",
                                 PASSWORD,
                                 "roles",
-                                Set.of("MANAGER", "ANALYST")))))
+                                Set.of("MANAGER", "CUSTOMER")))))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
@@ -85,10 +85,10 @@ class OneRolePerAccountIntegrationTest extends ApiIntegrationTest {
                                 "password",
                                 PASSWORD,
                                 "roles",
-                                Set.of("ANALYST")))))
+                                Set.of("CUSTOMER")))))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.roles.length()").value(1))
-                .andExpect(jsonPath("$.roles[0]").value("ANALYST"));
+                .andExpect(jsonPath("$.roles[0]").value("CUSTOMER"));
     }
 
     @Test
