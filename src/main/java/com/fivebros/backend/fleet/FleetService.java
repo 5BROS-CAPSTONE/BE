@@ -2,8 +2,11 @@ package com.fivebros.backend.fleet;
 
 import java.net.URI;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.Locale;
 import java.util.UUID;
+
+import jakarta.persistence.EntityManager;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -21,11 +24,14 @@ public class FleetService {
     private final UavProfileRepository profiles;
     private final DroneRepository drones;
     private final Clock clock;
+    private final EntityManager entityManager;
 
-    public FleetService(UavProfileRepository profiles, DroneRepository drones, Clock clock) {
+    public FleetService(
+            UavProfileRepository profiles, DroneRepository drones, Clock clock, EntityManager entityManager) {
         this.profiles = profiles;
         this.drones = drones;
         this.clock = clock;
+        this.entityManager = entityManager;
     }
 
     public PageResponse<UavProfileResponse> listProfiles(String search, int page, int size) {
@@ -43,18 +49,31 @@ public class FleetService {
     @Transactional
     public UavProfileResponse createProfile(UUID actor, UavProfileRequest request) {
         validateProfile(request);
-        UavProfile profile = new UavProfile(actor, clock.instant(), request);
+        Instant now = clock.instant();
+        UavProfile profile = new UavProfile(actor, now, request);
         uniqueProfile(profile.identityKey, profile.id);
-        return UavProfileResponse.from(profiles.saveAndFlush(profile));
+        entityManager.persist(profile);
+        UavProfileVersion initial = new UavProfileVersion(profile.id, 1, actor, now, request, null);
+        entityManager.persist(initial);
+        entityManager.flush();
+        profiles.selectInitialVersion(profile.id, initial.id);
+        entityManager.refresh(profile);
+        return UavProfileResponse.from(profile);
     }
 
     @Transactional
     public UavProfileResponse updateProfile(UUID actor, UUID id, UavProfileRequest request) {
-        UavProfile profile = findProfile(id);
+        UavProfile profile = profiles.findForUpdate(id).orElseThrow(FleetService::missingProfile);
         checkVersion(profile, request.version());
         validateProfile(request);
         uniqueProfile(UavProfile.identityKey(request.manufacturer(), request.modelName()), id);
-        profile.update(request, actor, clock.instant());
+        Instant now = clock.instant();
+        UavProfileVersion previous = org.hibernate.Hibernate.unproxy(profile.currentVersion, UavProfileVersion.class);
+        UavProfileVersion version =
+                new UavProfileVersion(profile.id, previous.versionNo + 1, actor, now, request, previous);
+        entityManager.persist(version);
+        profile.update(request, actor, now);
+        profile.currentVersion = version;
         profiles.flush();
         return UavProfileResponse.from(profile);
     }
@@ -154,9 +173,11 @@ public class FleetService {
     }
 
     private UavProfile findProfile(UUID id) {
-        return profiles.findById(id)
-                .orElseThrow(() ->
-                        new ApiException(HttpStatus.NOT_FOUND, "UAV_PROFILE_NOT_FOUND", "UAV Profile was not found"));
+        return profiles.findById(id).orElseThrow(FleetService::missingProfile);
+    }
+
+    private static ApiException missingProfile() {
+        return new ApiException(HttpStatus.NOT_FOUND, "UAV_PROFILE_NOT_FOUND", "UAV Profile was not found");
     }
 
     private Drone findDrone(UUID id) {
