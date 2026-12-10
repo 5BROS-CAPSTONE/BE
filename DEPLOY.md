@@ -6,7 +6,7 @@ Tài liệu này dành cho người deploy. Cách chạy ở máy xem [README.md
 
 | Môi trường | Ai dùng | Profile | Database | Backend chạy ở | Deploy từ nhánh |
 | --- | --- | --- | --- | --- | --- |
-| Local | Từng dev | `local` | H2 file `./.local-data` trên máy | Máy dev | (không deploy) |
+| Local | Từng dev | `supabase` | Database **Staging** (dùng chung); test dùng database tạm `fivebros_test_*` trên cùng server | Máy dev | (không deploy) |
 | Staging | Dev ráp code, nhóm test | `supabase` | Project Supabase **Staging**, dữ liệu thử | Railway, environment `staging` | `develop` |
 | Production | Demo, người dùng thật | `supabase` | Project Supabase `CAPSTONE` (`rtjwehaefpzxrvxorvkn`) | Railway, environment `production` | `main` |
 
@@ -18,8 +18,7 @@ Schema của hai database luôn giống nhau mà không phải sao chép tay: m�
 Flyway tự chạy các migration còn thiếu. Database Staging mới tạo chỉ cần chạy
 [`scripts/supabase-bootstrap.sql`](scripts/supabase-bootstrap.sql) một lần, khởi động backend là có đủ bảng.
 
-**Lập trình hằng ngày thì chạy profile `local`.** Cần Postgres thật (ví dụ các bảng dùng `JSONB`
-mà H2 không có) thì trỏ `.env` vào **Staging**, không bao giờ vào Production. Trên Production,
+**Không còn H2.** Máy dev trỏ `.env` vào **Staging**, không bao giờ vào Production. Trên Production,
 xoá một bản ghi để thử là mất thật, chạy một migration nửa vời là cả nhóm và buổi demo cùng chịu.
 
 ### Dựng Staging lần đầu
@@ -68,8 +67,7 @@ Không đặt `SERVER_PORT`. Railway tự tiêm `PORT` và `application.yml` đ�
 **Tên biến môi trường phải viết hoa và dùng gạch dưới.** Trong file `.env` thì
 `spring.profiles.active=supabase` chạy đúng, vì Spring đọc file đó như file properties.
 Nhưng khi đặt làm biến môi trường thật thì tên có dấu chấm không phải định danh hợp lệ,
-nhiều shell loại nó ra, và app sẽ im lặng rơi về profile mặc định `local` rồi chết vì
-không ghi được file H2 trong container. Dùng `SPRING_PROFILES_ACTIVE`. Spring tự ánh xạ
+nhiều shell loại nó ra, và app sẽ im lặng rơi về profile mặc định rồi chết vì thiếu biến. Dùng `SPRING_PROFILES_ACTIVE`. Spring tự ánh xạ
 `SPRING_PROFILES_ACTIVE` sang `spring.profiles.active`.
 
 Sinh khoá JWT:

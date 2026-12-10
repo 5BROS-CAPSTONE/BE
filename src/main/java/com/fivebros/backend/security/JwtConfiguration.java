@@ -27,8 +27,8 @@ public class JwtConfiguration {
     SecretKey jwtSigningKey(JwtProperties properties, Environment environment) {
         byte[] key;
         if (properties.jwtSecret() == null || properties.jwtSecret().isBlank()) {
-            if (!environment.acceptsProfiles(Profiles.of("local", "test"))) {
-                throw new IllegalStateException("AUTH_JWT_SECRET is required outside local/test profiles");
+            if (!environment.acceptsProfiles(Profiles.of("test"))) {
+                throw new IllegalStateException("AUTH_JWT_SECRET is required outside the test profile");
             }
             key = new byte[32];
             new SecureRandom().nextBytes(key);
