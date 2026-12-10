@@ -47,8 +47,9 @@ Các module nghiệp vụ tiếp theo có thể thêm package riêng như `fleet
 | AUTH-02 | Admin tạo, xem, tìm kiếm, phân trang và sửa tài khoản; có thể đặt lại mật khẩu |
 | AUTH-03 | Sáu role cố định, gán/thay thế role, kiểm tra quyền trên API |
 
-Role cố định: `ADMIN`, `MANAGER`, `EXPERT`, `OPERATOR`, `TECHNICIAN`, `ANALYST`.
-Một tài khoản có thể có nhiều role; đây là lựa chọn triển khai cho RBAC hiện tại.
+Role cố định: `ADMIN`, `MANAGER`, `EXPERT`, `OPERATOR`, `TECHNICIAN`, `CUSTOMER`. `CUSTOMER` không có permission nội bộ;
+API dành cho khách hàng kiểm tra quyền sở hữu dữ liệu riêng. `ANALYST` đã bỏ (TECH-08).
+Mỗi tài khoản có đúng một role (ràng buộc `uq_user_roles_one_per_user`).
 
 Trong phạm vi ba chức năng này, Admin có `user:read`, `user:create`, `user:update`,
 `user:assign-roles`. Mọi người dùng đang hoạt động đã đăng nhập được xem hồ sơ bản thân, tự đổi mật khẩu và đăng xuất.

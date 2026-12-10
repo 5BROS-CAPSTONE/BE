@@ -246,7 +246,9 @@ class UserAccountIntegrationTest extends ApiIntegrationTest {
         String token = login(admin);
         mvc.perform(get("/api/v1/roles").header("Authorization", bearer(token)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.length()").value(6));
+                .andExpect(jsonPath("$.length()").value(6))
+                .andExpect(jsonPath("$[?(@.name == 'CUSTOMER')]").exists())
+                .andExpect(jsonPath("$[?(@.name == 'ANALYST')]").doesNotExist());
         mvc.perform(get("/api/v1/users/" + UUID.randomUUID()).header("Authorization", bearer(token)))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("USER_NOT_FOUND"));

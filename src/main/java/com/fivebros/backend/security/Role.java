@@ -23,7 +23,12 @@ public enum Role {
                     Permission.DRONE_READ,
                     Permission.DRONE_CREATE,
                     Permission.DRONE_UPDATE)),
-    ANALYST("Data Analyst", Set.of());
+    /**
+     * Khách hàng của dịch vụ phun. Không có permission nội bộ nào: chỉ xem và sửa dữ liệu của chính mình
+     * (hồ sơ, trang trại được gán, phiếu yêu cầu), kiểm tra theo quyền sở hữu ở từng API chứ không theo
+     * permission chung.
+     */
+    CUSTOMER("Customer", Set.of());
 
     private final String label;
     private final Set<Permission> permissions;

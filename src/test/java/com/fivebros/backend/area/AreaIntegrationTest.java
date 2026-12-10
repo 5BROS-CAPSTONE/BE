@@ -114,7 +114,7 @@ class AreaIntegrationTest extends ApiIntegrationTest {
     @ParameterizedTest
     @EnumSource(
             value = Role.class,
-            names = {"EXPERT", "OPERATOR", "TECHNICIAN", "ANALYST"})
+            names = {"EXPERT", "OPERATOR", "TECHNICIAN", "CUSTOMER"})
     void otherRolesCannotReadWriteOrPreviewAreas(Role role) throws Exception {
         UserAccount actor = users.saveAndFlush(new UserAccount(
                 role.name().toLowerCase() + "@area.test",
