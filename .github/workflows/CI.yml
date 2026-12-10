@@ -18,6 +18,21 @@ jobs:
     name: Build and test
     runs-on: ubuntu-latest
 
+    # PostgreSQL tạm ngay cạnh job: máy GitHub ở Mỹ, nối tới Supabase Staging (Singapore) thì mỗi lệnh SQL
+    # chậm cả trăm mili giây và CI mất hơn 20 phút. Máy dev vẫn chạy test trên server Staging (.env.test).
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -30,9 +45,9 @@ jobs:
           cache: maven
 
       - name: Run tests
-        # Test tạo database tạm fivebros_test_* trên server Supabase Staging rồi xoá (xem TestDatabase).
+        # Test tạo database tạm fivebros_test_* trên server này rồi xoá (xem TestDatabase).
         env:
-          STAGING_DB_URL: ${{ secrets.STAGING_DB_URL }}
-          STAGING_DB_USERNAME: ${{ secrets.STAGING_DB_USERNAME }}
-          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_DB_URL: jdbc:postgresql://localhost:5432/postgres
+          STAGING_DB_USERNAME: postgres
+          STAGING_DB_PASSWORD: postgres
         run: ./mvnw --batch-mode --no-transfer-progress clean verify

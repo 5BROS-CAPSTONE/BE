@@ -272,8 +272,9 @@ ERD V3), chạy xong thì xoá. Database `postgres` mà bản Staging đang dùn
 xoá dữ liệu thoải mái trước mỗi case.
 
 Làm một lần cho mỗi máy: copy `.env.test.example` thành `.env.test` rồi điền mật khẩu database Staging (hỏi dev
-lead). Test không đọc `.env`, và tự dừng nếu user không phải của project Staging. Trên CI, ba biến
-`STAGING_DB_URL`, `STAGING_DB_USERNAME`, `STAGING_DB_PASSWORD` lấy từ GitHub Secrets.
+lead). Test không đọc `.env`, và tự dừng nếu user không phải của project Staging. CI không nối tới Staging (máy GitHub
+ở Mỹ, quá chậm) mà dựng PostgreSQL 17 tạm ngay trong job, xem `.github/workflows/CI.yml`. Máy dev chạy `verify`
+mất khoảng 6 phút vì mỗi lệnh SQL phải đi Việt Nam ↔ Singapore; CI khoảng 2–3 phút.
 
 Kiểm tra gồm quyền của
 cả sáu role, Admin tạo tài khoản kèm role để đăng nhập ngay, chặn các route đăng ký/duyệt

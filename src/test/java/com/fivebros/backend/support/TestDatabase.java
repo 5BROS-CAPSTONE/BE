@@ -27,6 +27,9 @@ import java.util.regex.Pattern;
  * <p>Kết nối lấy từ biến môi trường {@code STAGING_DB_URL}, {@code STAGING_DB_USERNAME},
  * {@code STAGING_DB_PASSWORD}; trên máy dev thì đặt trong file {@code .env.test} ở thư mục BE.
  * Không đọc file {@code .env}, vì file đó có thể đang trỏ vào Production.
+ *
+ * <p>CI trỏ ba biến này vào PostgreSQL tạm trên chính máy chạy CI ({@code localhost}), vì máy GitHub ở
+ * Mỹ: mỗi lệnh SQL tới Singapore mất cả trăm mili giây, cả bộ test lên hơn 20 phút.
  */
 public final class TestDatabase {
 
@@ -77,6 +80,15 @@ public final class TestDatabase {
         try (Connection admin = settings.connect();
                 Statement statement = admin.createStatement()) {
             dropStale(statement);
+            if (settings.isThrowawayServer()) {
+                // PostgreSQL tạm của CI không chạy scripts/supabase-bootstrap.sql; role là toàn cụm.
+                statement.execute("""
+                        DO $$ BEGIN
+                            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'fivebros_backend') THEN
+                                CREATE ROLE fivebros_backend NOLOGIN;
+                            END IF;
+                        END $$""");
+            }
             statement.execute("CREATE DATABASE " + name);
         } catch (SQLException exception) {
             throw new IllegalStateException(
@@ -139,14 +151,23 @@ public final class TestDatabase {
             String url = value("STAGING_DB_URL", file);
             String username = value("STAGING_DB_USERNAME", file);
             String password = value("STAGING_DB_PASSWORD", file);
-            if (!username.endsWith("." + STAGING_PROJECT_REF)) {
-                throw new IllegalStateException("STAGING_DB_USERNAME phải là user của project Staging (postgres."
-                        + STAGING_PROJECT_REF + "). Test không được chạy trên database khác.");
-            }
             if (!JDBC_URL.matcher(url).matches()) {
                 throw new IllegalStateException("STAGING_DB_URL phải có dạng jdbc:postgresql://host:port/postgres");
             }
-            return new Settings(url, username, password);
+            Settings settings = new Settings(url, username, password);
+            if (!settings.isThrowawayServer() && !username.endsWith("." + STAGING_PROJECT_REF)) {
+                throw new IllegalStateException("STAGING_DB_USERNAME phải là user của project Staging (postgres."
+                        + STAGING_PROJECT_REF + "). Test không được chạy trên database khác.");
+            }
+            return settings;
+        }
+
+        /**
+         * PostgreSQL chạy ngay trên máy (CI dựng service container cạnh job). Chỉ có test dùng nó nên
+         * không cần chặn theo project Supabase như với server Staging.
+         */
+        boolean isThrowawayServer() {
+            return url.startsWith("jdbc:postgresql://localhost:") || url.startsWith("jdbc:postgresql://127.0.0.1:");
         }
 
         private static String value(String key, Properties file) {

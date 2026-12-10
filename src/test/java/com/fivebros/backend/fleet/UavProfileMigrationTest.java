@@ -12,13 +12,15 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
 
+import com.fivebros.backend.support.TestDatabase;
+
 class UavProfileMigrationTest {
 
     @Test
     void preservesExistingProfileAndCapabilitiesAndRejectsAVersionFromAnotherProfile() {
-        String url = "jdbc:h2:mem:fleet-migration-" + UUID.randomUUID()
-                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1";
-        SingleConnectionDataSource dataSource = new SingleConnectionDataSource(url, "sa", "", true);
+        TestDatabase database = TestDatabase.create();
+        SingleConnectionDataSource dataSource =
+                new SingleConnectionDataSource(database.url(), database.username(), database.password(), true);
         try {
             flyway(dataSource, "20261208100000").migrate();
             JdbcTemplate db = new JdbcTemplate(dataSource);
@@ -32,7 +34,7 @@ class UavProfileMigrationTest {
             db.update("INSERT INTO public.uav_profile_capabilities VALUES (?, 'SPRAYING')", first);
 
             Flyway upgraded = flyway(dataSource, "20261210100001");
-            assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(2);
+            assertThat(upgraded.migrate().migrationsExecuted).isEqualTo(4);
             upgraded.validate();
 
             assertThat(db.queryForObject(
@@ -52,6 +54,7 @@ class UavProfileMigrationTest {
                     .isInstanceOf(DataIntegrityViolationException.class);
         } finally {
             dataSource.destroy();
+            database.drop();
         }
     }
 
@@ -71,7 +74,7 @@ class UavProfileMigrationTest {
                 .dataSource(dataSource)
                 .defaultSchema("app")
                 .schemas("app")
-                .locations("classpath:db/migration/common", "classpath:db/migration/h2")
+                .locations("classpath:db/migration/common", "classpath:db/migration/postgresql")
                 .sqlMigrationPrefix("")
                 .sqlMigrationSeparator("_")
                 .target(target)
