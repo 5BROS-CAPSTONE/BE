@@ -24,16 +24,17 @@ public record UavProfileResponse(
     static UavProfileResponse from(UavProfile profile) {
         // Drone.profile may be a lazy proxy; read fields from the initialized implementation.
         profile = org.hibernate.Hibernate.unproxy(profile, UavProfile.class);
+        UavProfileVersion version = org.hibernate.Hibernate.unproxy(profile.currentVersion, UavProfileVersion.class);
         return new UavProfileResponse(
                 profile.id,
                 profile.manufacturer,
                 profile.modelName,
-                profile.specifications(),
-                profile.capabilities.stream().sorted().toList(),
-                profile.sourceUrl,
-                profile.sourceAccessedOn,
-                profile.sourceRecordedBy,
-                profile.dataStatus,
+                version.specifications(),
+                version.capabilities.stream().sorted().toList(),
+                version.sourceUrl,
+                version.sourceAccessedOn,
+                version.sourceRecordedBy,
+                version.dataStatus,
                 profile.notes,
                 profile.createdBy,
                 profile.updatedBy,
