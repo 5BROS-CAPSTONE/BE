@@ -53,8 +53,9 @@ class InternalAccountIntegrationTest extends ApiIntegrationTest {
         assertThat(users.count()).isEqualTo(2);
     }
 
+    // CUSTOMER không nhận mật khẩu từ Admin mà tự đặt qua link kích hoạt (AccountActivationIntegrationTest).
     @ParameterizedTest
-    @EnumSource(Role.class)
+    @EnumSource(value = Role.class, mode = EnumSource.Mode.EXCLUDE, names = "CUSTOMER")
     void adminProvidedCredentialsAndRolesAreUsableImmediately(Role role) throws Exception {
         String email = role.name().toLowerCase() + "-provisioned@example.test";
         String response = mvc.perform(post("/api/v1/users")

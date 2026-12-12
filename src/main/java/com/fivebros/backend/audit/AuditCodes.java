@@ -1,0 +1,39 @@
+package com.fivebros.backend.audit;
+
+/**
+ * Mã loại đối tượng và mã hành động ghi vào audit_events. FE dịch các mã này sang tiếng Việt, nên thêm mã mới
+ * thì thêm nhãn bên FE. Mã cũ không đổi tên, vì dòng nhật ký đã ghi giữ nguyên mã.
+ */
+public final class AuditCodes {
+
+    private AuditCodes() {}
+
+    public static final class Entity {
+        private Entity() {}
+
+        public static final String ACCOUNT = "USER_ACCOUNT";
+        public static final String CUSTOMER_PROFILE = "CUSTOMER_PROFILE";
+        public static final String FARM = "FARM";
+        public static final String FIELD = "FIELD";
+        public static final String UAV_PROFILE = "UAV_PROFILE";
+        public static final String DRONE = "DRONE";
+    }
+
+    public static final class Action {
+        private Action() {}
+
+        public static final String LOGIN = "LOGIN";
+        public static final String LOGIN_FAILED = "LOGIN_FAILED";
+        public static final String LOGOUT = "LOGOUT";
+        public static final String CHANGE_PASSWORD = "CHANGE_PASSWORD";
+        public static final String ACTIVATE = "ACTIVATE_ACCOUNT";
+        public static final String CREATE = "CREATE";
+        public static final String UPDATE = "UPDATE";
+        public static final String LOCK = "LOCK";
+        public static final String UNLOCK = "UNLOCK";
+        public static final String ASSIGN_ROLES = "ASSIGN_ROLES";
+        public static final String RESET_PASSWORD = "RESET_PASSWORD";
+        public static final String ISSUE_ACTIVATION_LINK = "ISSUE_ACTIVATION_LINK";
+        public static final String REPLACE_BOUNDARY = "REPLACE_BOUNDARY";
+    }
+}

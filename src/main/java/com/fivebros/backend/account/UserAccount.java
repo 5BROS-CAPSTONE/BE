@@ -75,6 +75,11 @@ public class UserAccount {
         this.updatedAt = now;
     }
 
+    /** Ghi nhận tài khoản vừa đổi dữ liệu đi kèm (hồ sơ khách hàng) để updatedAt và version phản ánh thay đổi. */
+    public void touch(Instant now) {
+        this.updatedAt = now;
+    }
+
     public void changeStatus(AccountStatus status, Instant now) {
         this.status = status;
         this.updatedAt = now;
