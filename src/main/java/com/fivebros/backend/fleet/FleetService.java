@@ -15,6 +15,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fivebros.backend.audit.AuditCodes.Action;
+import com.fivebros.backend.audit.AuditCodes.Entity;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.PageResponse;
 import com.fivebros.backend.common.error.ApiException;
 
@@ -25,13 +28,35 @@ public class FleetService {
     private final DroneRepository drones;
     private final Clock clock;
     private final EntityManager entityManager;
+    private final AuditService audit;
 
     public FleetService(
-            UavProfileRepository profiles, DroneRepository drones, Clock clock, EntityManager entityManager) {
+            UavProfileRepository profiles,
+            DroneRepository drones,
+            Clock clock,
+            EntityManager entityManager,
+            AuditService audit) {
         this.profiles = profiles;
         this.drones = drones;
         this.clock = clock;
         this.entityManager = entityManager;
+        this.audit = audit;
+    }
+
+    private Object profileSnapshot(UavProfileResponse profile) {
+        return audit.pick(
+                profile, "manufacturer", "modelName", "specifications", "capabilities", "dataStatus", "version");
+    }
+
+    private Object droneSnapshot(DroneResponse drone) {
+        var snapshot = audit.pick(drone, "serial", "name", "status", "version");
+        if (drone.uavProfile() != null) {
+            snapshot.put("uavProfileId", drone.uavProfile().id().toString());
+            snapshot.put(
+                    "uavProfile",
+                    drone.uavProfile().manufacturer() + " " + drone.uavProfile().modelName());
+        }
+        return snapshot;
     }
 
     public PageResponse<UavProfileResponse> listProfiles(String search, int page, int size) {
@@ -58,7 +83,9 @@ public class FleetService {
         entityManager.flush();
         profiles.selectInitialVersion(profile.id, initial.id);
         entityManager.refresh(profile);
-        return UavProfileResponse.from(profile);
+        UavProfileResponse created = UavProfileResponse.from(profile);
+        audit.record(actor, Entity.UAV_PROFILE, created.id(), Action.CREATE, null, profileSnapshot(created), null);
+        return created;
     }
 
     @Transactional
@@ -66,6 +93,7 @@ public class FleetService {
         UavProfile profile = profiles.findForUpdate(id).orElseThrow(FleetService::missingProfile);
         checkVersion(profile, request.version());
         validateProfile(request);
+        Object before = profileSnapshot(UavProfileResponse.from(profile));
         uniqueProfile(UavProfile.identityKey(request.manufacturer(), request.modelName()), id);
         Instant now = clock.instant();
         UavProfileVersion previous = org.hibernate.Hibernate.unproxy(profile.currentVersion, UavProfileVersion.class);
@@ -75,7 +103,9 @@ public class FleetService {
         profile.update(request, actor, now);
         profile.currentVersion = version;
         profiles.flush();
-        return UavProfileResponse.from(profile);
+        UavProfileResponse updated = UavProfileResponse.from(profile);
+        audit.record(actor, Entity.UAV_PROFILE, id, Action.UPDATE, before, profileSnapshot(updated), null);
+        return updated;
     }
 
     public PageResponse<DroneResponse> listDrones(
@@ -102,7 +132,9 @@ public class FleetService {
         UavProfile profile = findProfile(request.uavProfileId());
         Drone drone = new Drone(actor, clock.instant(), request, profile);
         uniqueSerial(drone.serialKey, drone.id);
-        return DroneResponse.from(drones.saveAndFlush(drone));
+        DroneResponse created = DroneResponse.from(drones.saveAndFlush(drone));
+        audit.record(actor, Entity.DRONE, created.id(), Action.CREATE, null, droneSnapshot(created), null);
+        return created;
     }
 
     @Transactional
@@ -113,11 +145,14 @@ public class FleetService {
             throw new ApiException(
                     HttpStatus.CONFLICT, "DRONE_NOT_EDITABLE", "An in-mission or retired drone cannot be edited");
         }
+        Object before = droneSnapshot(DroneResponse.from(drone));
         UavProfile profile = findProfile(request.uavProfileId());
         uniqueSerial(request.serial().strip().toLowerCase(Locale.ROOT), id);
         drone.update(request, profile, actor, clock.instant());
         drones.flush();
-        return DroneResponse.from(drone);
+        DroneResponse updated = DroneResponse.from(drone);
+        audit.record(actor, Entity.DRONE, id, Action.UPDATE, before, droneSnapshot(updated), null);
+        return updated;
     }
 
     private void validateProfile(UavProfileRequest request) {

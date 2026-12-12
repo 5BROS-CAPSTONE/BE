@@ -12,6 +12,9 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import com.fivebros.backend.area.dto.*;
+import com.fivebros.backend.audit.AuditCodes.Action;
+import com.fivebros.backend.audit.AuditCodes.Entity;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.PageResponse;
 import com.fivebros.backend.common.error.ApiException;
 
@@ -22,14 +25,21 @@ public class AreaService {
     private final FieldRepository fields;
     private final BoundaryService boundaries;
     private final ObjectMapper json;
+    private final AuditService audit;
     private final Clock clock;
 
     public AreaService(
-            FarmRepository farms, FieldRepository fields, BoundaryService boundaries, ObjectMapper json, Clock clock) {
+            FarmRepository farms,
+            FieldRepository fields,
+            BoundaryService boundaries,
+            ObjectMapper json,
+            AuditService audit,
+            Clock clock) {
         this.farms = farms;
         this.fields = fields;
         this.boundaries = boundaries;
         this.json = json;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -44,17 +54,41 @@ public class AreaService {
 
     @Transactional
     public FarmResponse createFarm(UUID actor, FarmRequest request) {
-        return FarmResponse.from(
+        FarmResponse created = FarmResponse.from(
                 farms.saveAndFlush(new Farm(actor, clock.instant(), request.name(), request.description())), 0);
+        audit.record(actor, Entity.FARM, created.id(), Action.CREATE, null, farmSnapshot(created), null);
+        return created;
+    }
+
+    private Object farmSnapshot(FarmResponse farm) {
+        return audit.pick(farm, "name", "description");
+    }
+
+    /** Ranh giới đầy đủ quá dài cho nhật ký; giữ kết quả đo và nguồn để đối chiếu. */
+    private Object fieldSnapshot(FieldResponse field) {
+        return audit.pick(
+                field,
+                "farmId",
+                "name",
+                "description",
+                "referenceLatitude",
+                "referenceLongitude",
+                "boundarySource",
+                "perimeterM",
+                "areaSource",
+                "areaHa");
     }
 
     @Transactional
     public FarmResponse updateFarm(UUID actor, UUID id, FarmRequest request) {
         Farm farm = findFarm(id);
         checkVersion(farm, request.version());
+        Object before = farmSnapshot(FarmResponse.from(farm, 0));
         farm.update(request.name(), request.description(), actor, clock.instant());
         farms.flush();
-        return FarmResponse.from(farm, fields.countByFarmId(id));
+        FarmResponse updated = FarmResponse.from(farm, fields.countByFarmId(id));
+        audit.record(actor, Entity.FARM, id, Action.UPDATE, before, farmSnapshot(updated), null);
+        return updated;
     }
 
     public PageResponse<FieldResponse> listFields(UUID farmId, String search, int page, int size) {
@@ -91,13 +125,16 @@ public class AreaService {
             if (declared == null)
                 throw badRequest("AREA_REQUIRED", "Supply a positive declared area or a valid boundary");
         }
-        return response(fields.saveAndFlush(field));
+        FieldResponse created = response(fields.saveAndFlush(field));
+        audit.record(actor, Entity.FIELD, created.id(), Action.CREATE, null, fieldSnapshot(created), null);
+        return created;
     }
 
     @Transactional
     public FieldResponse updateField(UUID actor, UUID id, UpdateFieldRequest request) {
         Field field = findField(id);
         checkVersion(field, request.version());
+        Object before = fieldSnapshot(response(field));
         validateCoordinates(request.referenceLatitude(), request.referenceLongitude(), "Reference point");
         BigDecimal declared = declaredArea(request.declaredArea(), request.areaUnit());
         if (declared != null) {
@@ -116,16 +153,21 @@ public class AreaService {
                 actor,
                 clock.instant());
         fields.flush();
-        return response(field);
+        FieldResponse updated = response(field);
+        audit.record(actor, Entity.FIELD, id, Action.UPDATE, before, fieldSnapshot(updated), null);
+        return updated;
     }
 
     @Transactional
     public FieldResponse replaceBoundary(UUID actor, UUID id, BoundaryRequest request) {
         Field field = findField(id);
         checkVersion(field, request.version());
+        Object before = fieldSnapshot(response(field));
         applyBoundary(field, request.boundary(), request.boundarySource(), actor);
         fields.flush();
-        return response(field);
+        FieldResponse updated = response(field);
+        audit.record(actor, Entity.FIELD, id, Action.REPLACE_BOUNDARY, before, fieldSnapshot(updated), null);
+        return updated;
     }
 
     public BoundaryPreview previewBoundary(BoundaryRequest request) {

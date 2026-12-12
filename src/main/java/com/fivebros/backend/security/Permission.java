@@ -13,7 +13,9 @@ public enum Permission {
     UAV_PROFILE_UPDATE("uav-profile:update"),
     DRONE_READ("drone:read"),
     DRONE_CREATE("drone:create"),
-    DRONE_UPDATE("drone:update");
+    DRONE_UPDATE("drone:update"),
+    /** Xem nhật ký thao tác toàn hệ thống (AUTH-05). Chỉ ADMIN có, qua Permission.values(). */
+    AUDIT_READ("audit:read");
 
     private final String authority;
 
