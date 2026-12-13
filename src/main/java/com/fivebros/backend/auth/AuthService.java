@@ -25,10 +25,13 @@ import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.auth.dto.ChangePasswordRequest;
 import com.fivebros.backend.auth.dto.LoginRequest;
 import com.fivebros.backend.auth.dto.LoginResponse;
+import com.fivebros.backend.auth.dto.PermissionsResponse;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.common.validation.PasswordPolicy;
 import com.fivebros.backend.config.JwtProperties;
 import com.fivebros.backend.security.AccountPrincipal;
+import com.fivebros.backend.security.Permission;
+import com.fivebros.backend.security.Role;
 
 @Service
 public class AuthService {
@@ -142,6 +145,19 @@ public class AuthService {
         user.changePassword(passwords.encode(request.newPassword()), now);
         sessions.revokeAllForUser(userId, now);
         audit.record(userId, Entity.ACCOUNT, userId, Action.CHANGE_PASSWORD, null, null, null);
+    }
+
+    /** Đọc role từ database chứ không từ JWT, để đổi role có hiệu lực ngay ở lần gọi sau. */
+    @Transactional(readOnly = true)
+    public PermissionsResponse permissions(UUID userId) {
+        UserAccount user = users.findById(userId)
+                .orElseThrow(() ->
+                        new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication is required"));
+        // Mỗi tài khoản đúng một role.
+        Role role = user.getRoles().iterator().next();
+        return new PermissionsResponse(
+                role,
+                role.permissions().stream().map(Permission::authority).sorted().toList());
     }
 
     @Transactional
