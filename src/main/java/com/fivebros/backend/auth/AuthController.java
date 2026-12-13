@@ -5,6 +5,7 @@ import java.util.UUID;
 import jakarta.validation.Valid;
 
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -25,6 +26,7 @@ import com.fivebros.backend.auth.dto.ActivateAccountRequest;
 import com.fivebros.backend.auth.dto.ChangePasswordRequest;
 import com.fivebros.backend.auth.dto.LoginRequest;
 import com.fivebros.backend.auth.dto.LoginResponse;
+import com.fivebros.backend.auth.dto.PermissionsResponse;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -92,5 +94,16 @@ public class AuthController {
             description = "Quyền được lấy từ role hiện tại trong database.")
     public UserResponse me(@AuthenticationPrincipal Jwt jwt) {
         return users.get(UUID.fromString(jwt.getSubject()));
+    }
+
+    @GetMapping("/me/permissions")
+    @Operation(
+            summary = "Xem quyền của người đang đăng nhập",
+            description = "Trả role hiện tại trong database và các permission của role đó, sắp xếp tăng dần. "
+                    + "CUSTOMER và OPERATOR nhận danh sách rỗng.")
+    @ApiResponse(responseCode = "200", description = "Role và danh sách permission")
+    @ApiResponse(responseCode = "401", description = "Chưa đăng nhập hoặc phiên không còn hiệu lực", content = @Content)
+    public PermissionsResponse permissions(@AuthenticationPrincipal Jwt jwt) {
+        return authentication.permissions(UUID.fromString(jwt.getSubject()));
     }
 }
