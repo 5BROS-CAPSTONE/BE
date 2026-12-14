@@ -3,9 +3,12 @@ package com.fivebros.backend.ticket;
 public enum TicketStatus {
     DRAFT,
     SUBMITTED,
-    NEEDS_INFORMATION,
-    DEFINED,
+    UNDER_REVIEW,
+    NEEDS_INFO,
     IN_PROGRESS,
     RESOLVED,
-    CLOSED
+    RE_OPEN,
+    CLOSED,
+    REJECTED,
+    CANCELLED
 }

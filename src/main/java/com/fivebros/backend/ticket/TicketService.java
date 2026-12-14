@@ -1,0 +1,454 @@
+package com.fivebros.backend.ticket;
+
+import static com.fivebros.backend.ticket.TicketRequirements.blank;
+import static com.fivebros.backend.ticket.TicketRequirements.invalid;
+import static com.fivebros.backend.ticket.TicketStatus.*;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
+
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ObjectNode;
+
+import com.fivebros.backend.common.error.ApiException;
+import com.fivebros.backend.ticket.dto.TicketDtos.*;
+
+@Service
+class TicketService {
+    private final TicketRepository tickets;
+    private final TicketRevisionRepository revisions;
+    private final TicketRequirements requirements;
+    private final TicketData data;
+    private final ObjectMapper json;
+    private final Clock clock;
+
+    TicketService(
+            TicketRepository tickets,
+            TicketRevisionRepository revisions,
+            TicketRequirements requirements,
+            TicketData data,
+            ObjectMapper json,
+            Clock clock) {
+        this.tickets = tickets;
+        this.revisions = revisions;
+        this.requirements = requirements;
+        this.data = data;
+        this.json = json;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public Summary createDraft(UUID customer, CreateDraft request) {
+        Instant now = now();
+        data.ensureCustomerProfile(customer);
+        Ticket ticket = new Ticket();
+        ticket.id = UUID.randomUUID();
+        ticket.code = "TKT-" + ticket.id;
+        ticket.title = request.title().strip();
+        ticket.ticketType = request.kind().name();
+        ticket.source = "CUSTOMER";
+        ticket.status = DRAFT;
+        ticket.customerId = customer;
+        ticket.createdBy = customer;
+        ticket.currentAssigneeId = customer;
+        ticket.createdAt = now;
+        touch(ticket, customer, now);
+        tickets.saveAndFlush(ticket);
+        ObjectNode details = json.createObjectNode().put("code", ticket.code).put("toStatus", DRAFT.name());
+        data.event(ticket, customer, customer, "DRAFT_CREATED", null, details, now);
+        return summary(ticket);
+    }
+
+    @Transactional
+    public Summary saveDraft(UUID id, UUID customer, Draft request) {
+        Ticket ticket = locked(id, customer, true, request.version());
+        customerInCharge(ticket, customer);
+        boolean supplement = ticket.status == NEEDS_INFO && ticket.acceptedAt == null;
+        if (ticket.status != DRAFT && !supplement) {
+            throw conflict("Only drafts and requests for pre-acceptance information can be edited here");
+        }
+        Instant now = now();
+        if (request.field() != null) {
+            requireKind(ticket, Kind.FIELD_REQUEST);
+            requirements.saveField(ticket, request.field());
+        }
+        if (request.mission() != null) {
+            requireKind(ticket, Kind.MISSION_REQUEST);
+            requirements.saveDraft(ticket, request.mission(), now);
+        }
+        ticket.title = request.title().strip();
+        touch(ticket, customer, now);
+        tickets.flush();
+        return summary(ticket);
+    }
+
+    @Transactional(readOnly = true)
+    public Page<Summary> list(UUID actor, boolean customer, Pageable page) {
+        return (customer ? tickets.findByCustomerId(actor, page) : tickets.findManagerQueue(actor, page))
+                .map(TicketService::summary);
+    }
+
+    @Transactional(readOnly = true)
+    public Detail detail(UUID id, UUID actor, boolean customer) {
+        Ticket ticket = visible(id, actor, customer);
+        return new Detail(
+                summary(ticket),
+                data.field(id).orElse(null),
+                revisions.findByTicketIdOrderByRevisionNo(id).stream()
+                        .map(revision -> requirements.view(revision, isMission(ticket)))
+                        .toList());
+    }
+
+    @Transactional(readOnly = true)
+    public List<Event> history(UUID id, UUID actor, boolean customer) {
+        visible(id, actor, customer);
+        return data.events(id, customer);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Comment> comments(UUID id, UUID actor, boolean customer) {
+        visible(id, actor, customer);
+        return data.comments(id, customer);
+    }
+
+    @Transactional
+    public Comment addComment(UUID id, UUID actor, boolean customer, CommentInput comment) {
+        visible(id, actor, customer);
+        return data.addComment(id, actor, customer, comment.content().strip(), clock.instant());
+    }
+
+    @Transactional
+    public Summary act(UUID id, UUID actor, boolean customer, Command command) {
+        Ticket ticket = locked(id, actor, customer, command.version());
+        TicketStatus before = ticket.status;
+        UUID previousAssignee = ticket.currentAssigneeId;
+        Instant now = now();
+        ObjectNode event = json.createObjectNode();
+        switch (command.action()) {
+            case SUBMIT -> {
+                requireCustomer(ticket, actor, customer);
+                requireStatus(ticket, DRAFT);
+                validateSubmission(ticket);
+                ticket.status = SUBMITTED;
+                ticket.submittedAt = now;
+                ticket.currentAssigneeId = ticket.assignedManagerId;
+            }
+            case START_REVIEW -> startReview(ticket, actor, customer);
+            case REQUEST_INFORMATION -> {
+                requireManagerInCharge(ticket, actor, customer);
+                requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS);
+                requireText(command.content(), "Specify what the customer must provide");
+                handOverToCustomer(ticket, NEEDS_INFO);
+            }
+            case PROVIDE_INFORMATION -> {
+                requireCustomer(ticket, actor, customer);
+                requireStatus(ticket, NEEDS_INFO);
+                if (requirements
+                        .find(ticket, RequirementRevisionStatus.WAITING_CUSTOMER)
+                        .isPresent()) {
+                    throw conflict("Respond to the pending revision");
+                }
+                requireText(command.content(), "Provide the requested information");
+                if (ticket.acceptedAt == null) validateSubmission(ticket);
+                returnToManager(ticket, ticket.acceptedAt == null ? SUBMITTED : IN_PROGRESS);
+            }
+            case ACCEPT -> accept(ticket, actor, customer, now);
+            case REJECT -> {
+                requireManagerInCharge(ticket, actor, customer);
+                requireStatus(ticket, UNDER_REVIEW);
+                requireText(command.reason(), "A rejection reason is required");
+                ticket.status = REJECTED;
+                ticket.resolutionOutcome = "REJECTED";
+                ticket.resolutionReason = command.reason().strip();
+                ticket.currentAssigneeId = null;
+            }
+            case ASSIGN -> {
+                requireManagerInCharge(ticket, actor, customer);
+                requireStatus(ticket, IN_PROGRESS);
+                if (command.recipientId() == null || !data.activeManager(command.recipientId())) {
+                    throw invalid("Select an active mission manager");
+                }
+                if (command.recipientId().equals(ticket.currentAssigneeId)) {
+                    throw conflict("The ticket is already assigned to that manager");
+                }
+                ticket.currentAssigneeId = command.recipientId();
+            }
+            case PROPOSE_CHANGE -> proposeChange(ticket, actor, customer, command, event, now);
+            case ACCEPT_CHANGE, REQUEST_CHANGES -> respondToChange(ticket, actor, customer, command, event, now);
+            case RESOLVE -> resolve(ticket, actor, customer, command, now);
+            case CLOSE -> {
+                requireCustomer(ticket, actor, customer);
+                requireStatus(ticket, RESOLVED);
+                ticket.status = CLOSED;
+                ticket.closedAt = now;
+                ticket.closedBy = actor;
+                ticket.currentAssigneeId = null;
+            }
+            case REOPEN -> {
+                requireCustomer(ticket, actor, customer);
+                requireStatus(ticket, RESOLVED);
+                returnToManager(ticket, RE_OPEN);
+            }
+            case START_REWORK -> {
+                requireManagerInCharge(ticket, actor, customer);
+                requireStatus(ticket, RE_OPEN);
+                ticket.status = IN_PROGRESS;
+                event.put("nextWorkflow", isMission(ticket) ? "C2" : "S7");
+            }
+            case CANCEL -> cancel(ticket, actor, customer, command.reason());
+        }
+        event.put("fromStatus", before.name()).put("toStatus", ticket.status.name());
+        if (command.content() != null) event.put("content", command.content().strip());
+        if (command.outcome() != null && command.action() == Action.RESOLVE) {
+            event.put("outcome", command.outcome().name());
+        }
+        touch(ticket, actor, now);
+        tickets.flush();
+        UUID recipient = Objects.equals(previousAssignee, ticket.currentAssigneeId) ? null : ticket.currentAssigneeId;
+        UUID eventId = data.event(ticket, actor, recipient, command.action().name(), command.reason(), event, now);
+        switch (command.action()) {
+            case SUBMIT, ACCEPT, REJECT, REQUEST_INFORMATION, PROPOSE_CHANGE, RESOLVE, CANCEL ->
+                data.notifyCustomer(ticket, command.action().name(), eventId, now);
+            case REOPEN, ACCEPT_CHANGE, REQUEST_CHANGES, PROVIDE_INFORMATION -> {
+                if (recipient != null)
+                    data.notifyManager(ticket, recipient, command.action().name(), now);
+            }
+            default -> {}
+        }
+        return summary(ticket);
+    }
+
+    private void startReview(Ticket ticket, UUID actor, boolean customer) {
+        requireManager(customer);
+        requireStatus(ticket, SUBMITTED);
+        if (ticket.assignedManagerId != null && !actor.equals(ticket.assignedManagerId)) throw denied();
+        ticket.assignedManagerId = actor;
+        ticket.currentAssigneeId = actor;
+        ticket.status = UNDER_REVIEW;
+    }
+
+    private void accept(Ticket ticket, UUID actor, boolean customer, Instant now) {
+        requireManagerInCharge(ticket, actor, customer);
+        requireStatus(ticket, UNDER_REVIEW);
+        if (ticket.acceptedAt != null) throw conflict("This ticket has already been accepted");
+        validateSubmission(ticket);
+        if (isMission(ticket)) requirements.apply(ticket, missionDraft(ticket), actor, now);
+        else requirements.recordAcceptedField(ticket, actor, now);
+        ticket.acceptedAt = now;
+        ticket.acceptedBy = actor;
+        ticket.status = IN_PROGRESS;
+    }
+
+    private void proposeChange(
+            Ticket ticket, UUID actor, boolean customer, Command command, ObjectNode event, Instant now) {
+        requireManagerInCharge(ticket, actor, customer);
+        requireStatus(ticket, IN_PROGRESS);
+        requireText(command.reason(), "Explain the proposed change");
+        TicketRequirementRevision revision;
+        if (isMission(ticket)) {
+            if (command.mission() == null || command.field() != null)
+                throw invalid("Supply the proposed mission requirements");
+            revision = requirements.propose(ticket, command.mission(), actor, command.reason(), now);
+        } else {
+            if (command.field() == null || command.mission() != null)
+                throw invalid("Supply the proposed field requirements");
+            revision = requirements.proposeField(ticket, command.field(), actor, command.reason(), now);
+        }
+        event.put("revisionNo", revision.revisionNo);
+        handOverToCustomer(ticket, NEEDS_INFO);
+    }
+
+    private void respondToChange(
+            Ticket ticket, UUID actor, boolean customer, Command command, ObjectNode event, Instant now) {
+        requireCustomer(ticket, actor, customer);
+        requireStatus(ticket, NEEDS_INFO);
+        TicketRequirementRevision revision = requirements
+                .find(ticket, RequirementRevisionStatus.WAITING_CUSTOMER)
+                .orElseThrow(() -> conflict("There is no pending revision"));
+        if (!Objects.equals(command.revisionNo(), revision.revisionNo))
+            throw conflict("The pending revision has changed");
+        if (command.action() == Action.ACCEPT_CHANGE) {
+            if (isMission(ticket)) requirements.validateMissionSubmission(ticket, requirements.input(revision));
+            else {
+                requirements.saveField(ticket, requirements.fieldInput(revision));
+                requirements.validateFieldSubmission(ticket);
+            }
+            revision.confirmedBy = actor;
+            requirements.apply(ticket, revision, actor, now);
+        } else {
+            requireText(command.content(), "Describe the requested changes");
+            requireText(command.reason(), "Explain the requested changes");
+            revision.revisionStatus = RequirementRevisionStatus.REJECTED;
+        }
+        revision.customerResponse = command.action().name();
+        revision.respondedAt = now;
+        event.put("revisionNo", revision.revisionNo);
+        returnToManager(ticket, IN_PROGRESS);
+    }
+
+    private void resolve(Ticket ticket, UUID actor, boolean customer, Command command, Instant now) {
+        requireManagerInCharge(ticket, actor, customer);
+        requireStatus(ticket, IN_PROGRESS);
+        requireText(command.content(), "Enter the result to share with the customer");
+        if (command.outcome() == null) throw invalid("A resolution outcome is required");
+        if (command.outcome() != Outcome.COMPLETED) requireText(command.reason(), "Explain why work is ending");
+        ticket.resolutionOutcome = command.outcome().name();
+        ticket.resolutionReason = command.reason();
+        ticket.resolvedAt = now;
+        ticket.resolvedBy = actor;
+        handOverToCustomer(ticket, RESOLVED);
+    }
+
+    private void cancel(Ticket ticket, UUID actor, boolean customer, String reason) {
+        requireManagerInCharge(ticket, actor, customer);
+        requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS);
+        requireText(reason, "A cancellation reason is required");
+        if (data.hasWorkToReconcile(ticket.id)) {
+            throw conflict("Reconcile the field work or flight records before cancelling the ticket");
+        }
+        ticket.resolutionOutcome = "CANCELLED";
+        ticket.resolutionReason = reason.strip();
+        ticket.currentAssigneeId = null;
+        ticket.status = CANCELLED;
+    }
+
+    private void validateSubmission(Ticket ticket) {
+        if (isMission(ticket)) {
+            requirements.validateMissionSubmission(ticket, requirements.input(missionDraft(ticket)));
+        } else {
+            requirements.validateFieldSubmission(ticket);
+        }
+    }
+
+    private TicketRequirementRevision missionDraft(Ticket ticket) {
+        return requirements
+                .find(ticket, RequirementRevisionStatus.DRAFT)
+                .orElseThrow(() -> invalid("Mission requirements are required"));
+    }
+
+    Ticket locked(UUID id, UUID actor, boolean customer, long version) {
+        Ticket ticket = tickets.lockById(id).orElseThrow(TicketService::missing);
+        requireVisible(ticket, actor, customer);
+        if (ticket.version != version) {
+            throw new ApiException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Reload the ticket before changing it");
+        }
+        return ticket;
+    }
+
+    Ticket visible(UUID id, UUID actor, boolean customer) {
+        Ticket ticket = tickets.findById(id).orElseThrow(TicketService::missing);
+        requireVisible(ticket, actor, customer);
+        return ticket;
+    }
+
+    private static void requireVisible(Ticket ticket, UUID actor, boolean customer) {
+        boolean allowed = customer
+                ? actor.equals(ticket.customerId)
+                : actor.equals(ticket.assignedManagerId)
+                        || actor.equals(ticket.currentAssigneeId)
+                        || ticket.assignedManagerId == null && ticket.status == SUBMITTED;
+        if (!allowed) throw denied();
+    }
+
+    private static void handOverToCustomer(Ticket ticket, TicketStatus status) {
+        if (ticket.customerId == null) throw conflict("The ticket has no customer to receive it");
+        ticket.currentAssigneeId = ticket.customerId;
+        ticket.status = status;
+    }
+
+    private static void returnToManager(Ticket ticket, TicketStatus status) {
+        if (ticket.assignedManagerId == null) throw conflict("The ticket has no assigned manager");
+        ticket.currentAssigneeId = ticket.assignedManagerId;
+        ticket.status = status;
+    }
+
+    private static void requireCustomer(Ticket ticket, UUID actor, boolean customer) {
+        if (!customer) throw denied();
+        customerInCharge(ticket, actor);
+    }
+
+    private static void customerInCharge(Ticket ticket, UUID actor) {
+        if (!actor.equals(ticket.customerId) || !actor.equals(ticket.currentAssigneeId)) throw denied();
+    }
+
+    private static void requireManagerInCharge(Ticket ticket, UUID actor, boolean customer) {
+        requireManager(customer);
+        if (!actor.equals(ticket.currentAssigneeId)) throw denied();
+    }
+
+    private static void requireManager(boolean customer) {
+        if (customer) throw denied();
+    }
+
+    private static void requireKind(Ticket ticket, Kind kind) {
+        if (!kind.name().equals(ticket.ticketType)) throw invalid("This operation is for " + kind);
+    }
+
+    private static void requireStatus(Ticket ticket, TicketStatus expected) {
+        if (ticket.status != expected) throw conflict("This operation requires " + expected);
+    }
+
+    private static void requireAnyStatus(Ticket ticket, TicketStatus first, TicketStatus second) {
+        if (ticket.status != first && ticket.status != second) {
+            throw conflict("This operation requires " + first + " or " + second);
+        }
+    }
+
+    private static void requireText(String value, String message) {
+        if (blank(value)) throw invalid(message);
+    }
+
+    private static boolean isMission(Ticket ticket) {
+        return Kind.MISSION_REQUEST.name().equals(ticket.ticketType);
+    }
+
+    private static void touch(Ticket ticket, UUID actor, Instant now) {
+        ticket.updatedBy = actor;
+        ticket.updatedAt = now;
+    }
+
+    private Instant now() {
+        return clock.instant().truncatedTo(ChronoUnit.MICROS);
+    }
+
+    private static Summary summary(Ticket ticket) {
+        return new Summary(
+                ticket.id,
+                ticket.code,
+                ticket.title,
+                Kind.valueOf(ticket.ticketType),
+                ticket.status,
+                ticket.customerId,
+                ticket.assignedManagerId,
+                ticket.currentAssigneeId,
+                ticket.acceptedAt,
+                ticket.submittedAt,
+                ticket.resolvedAt,
+                ticket.closedAt,
+                ticket.closedBy,
+                ticket.resolutionOutcome,
+                ticket.resolutionReason,
+                ticket.version);
+    }
+
+    private static ApiException denied() {
+        return new ApiException(HttpStatus.FORBIDDEN, "TICKET_ACCESS_DENIED", "This ticket is not assigned to you");
+    }
+
+    private static ApiException missing() {
+        return new ApiException(HttpStatus.NOT_FOUND, "TICKET_NOT_FOUND", "Ticket not found");
+    }
+
+    private static ApiException conflict(String message) {
+        return new ApiException(HttpStatus.CONFLICT, "TICKET_STATE_CONFLICT", message);
+    }
+}
