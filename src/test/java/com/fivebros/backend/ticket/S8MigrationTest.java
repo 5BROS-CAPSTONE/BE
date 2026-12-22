@@ -20,7 +20,7 @@ class S8MigrationTest {
         SingleConnectionDataSource source =
                 new SingleConnectionDataSource(database.url(), database.username(), database.password(), true);
         try {
-            flyway(source, "20261210130001").migrate();
+            flyway(source, "20261212150000").migrate();
             JdbcTemplate db = new JdbcTemplate(source);
             UUID owner = UUID.randomUUID();
             UUID manager = UUID.randomUUID();
