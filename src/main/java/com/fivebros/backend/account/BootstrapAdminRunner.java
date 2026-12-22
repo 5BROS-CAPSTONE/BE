@@ -1,6 +1,7 @@
 package com.fivebros.backend.account;
 
 import java.time.Clock;
+import java.util.Map;
 import java.util.Set;
 
 import jakarta.validation.Validator;
@@ -12,6 +13,9 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.fivebros.backend.account.dto.CreateUserRequest;
+import com.fivebros.backend.audit.AuditCodes.Action;
+import com.fivebros.backend.audit.AuditCodes.Entity;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.config.BootstrapAdminProperties;
 import com.fivebros.backend.security.Role;
 
@@ -21,6 +25,7 @@ public class BootstrapAdminRunner implements ApplicationRunner {
     private final BootstrapAdminProperties properties;
     private final UserAccountRepository users;
     private final PasswordEncoder passwords;
+    private final AuditService audit;
     private final Validator validator;
     private final Clock clock;
 
@@ -28,11 +33,13 @@ public class BootstrapAdminRunner implements ApplicationRunner {
             BootstrapAdminProperties properties,
             UserAccountRepository users,
             PasswordEncoder passwords,
+            AuditService audit,
             Validator validator,
             Clock clock) {
         this.properties = properties;
         this.users = users;
         this.passwords = passwords;
+        this.audit = audit;
         this.validator = validator;
         this.clock = clock;
     }
@@ -56,11 +63,19 @@ public class BootstrapAdminRunner implements ApplicationRunner {
             }
             return;
         }
-        users.saveAndFlush(new UserAccount(
+        UserAccount created = users.saveAndFlush(new UserAccount(
                 email,
                 request.fullName().strip(),
                 passwords.encode(request.password()),
                 request.roles(),
                 clock.instant()));
+        audit.record(
+                null,
+                Entity.ACCOUNT,
+                created.getId(),
+                Action.CREATE,
+                null,
+                Map.of("email", email, "fullName", created.getFullName(), "roles", Set.of(Role.ADMIN)),
+                "BOOTSTRAP_ADMIN");
     }
 }

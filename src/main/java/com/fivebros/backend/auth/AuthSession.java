@@ -27,18 +27,36 @@ public class AuthSession {
     @Column(nullable = false, updatable = false)
     private Instant createdAt;
 
-    @Column(nullable = false, updatable = false)
+    @Column(nullable = false)
     private Instant expiresAt;
 
     private Instant revokedAt;
 
+    @Column(length = 64)
+    private String refreshTokenHash;
+
+    private Instant refreshExpiresAt;
+
     protected AuthSession() {}
 
-    public AuthSession(UserAccount user, Instant createdAt, Instant expiresAt) {
+    public AuthSession(
+            UserAccount user, Instant createdAt, Instant expiresAt, String refreshTokenHash, Instant refreshExpiresAt) {
         this.id = UUID.randomUUID();
         this.user = user;
         this.createdAt = createdAt;
         this.expiresAt = expiresAt;
+        this.refreshTokenHash = refreshTokenHash;
+        this.refreshExpiresAt = refreshExpiresAt;
+    }
+
+    /** Gia hạn phiên và thay refresh token, nên token cũ chỉ dùng được một lần. Mốc tối đa của phiên không đổi. */
+    public void renew(Instant expiresAt, String refreshTokenHash) {
+        this.expiresAt = expiresAt;
+        this.refreshTokenHash = refreshTokenHash;
+    }
+
+    public boolean isRefreshableAt(Instant now) {
+        return revokedAt == null && refreshExpiresAt != null && refreshExpiresAt.isAfter(now);
     }
 
     public boolean isActiveAt(Instant now) {
@@ -59,5 +77,9 @@ public class AuthSession {
 
     public Instant getExpiresAt() {
         return expiresAt;
+    }
+
+    public Instant getRefreshExpiresAt() {
+        return refreshExpiresAt;
     }
 }

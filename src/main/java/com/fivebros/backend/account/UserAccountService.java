@@ -224,6 +224,26 @@ public class UserAccountService {
         return after;
     }
 
+    /** Người đang đăng nhập tự sửa hồ sơ của mình (AUTH-06). Email, vai trò và trạng thái chỉ Admin đổi. */
+    @Transactional
+    public UserResponse updateOwnProfile(UUID id, String fullName, UpdateCustomerProfileRequest customerProfile) {
+        UserAccount user = users.findByIdForUpdate(id).orElseThrow(this::userNotFound);
+        Object before = snapshot(describe(user));
+        if (customerProfile != null) {
+            CustomerProfile profile = profiles.findById(id)
+                    .orElseThrow(() -> new ApiException(
+                            HttpStatus.BAD_REQUEST,
+                            "CUSTOMER_PROFILE_NOT_ALLOWED",
+                            "Only CUSTOMER accounts have a customer profile"));
+            profile.update(customerProfile.displayName().strip(), blankToNull(customerProfile.phone()));
+        }
+        user.updateProfile(user.getEmail(), fullName.strip(), clock.instant());
+        users.flush();
+        UserResponse after = describe(user);
+        audit.record(id, Entity.ACCOUNT, id, Action.UPDATE, before, snapshot(after), null);
+        return after;
+    }
+
     @Transactional
     public UserResponse update(UUID actorId, UUID id, UpdateUserRequest request) {
         // Status and role changes share the same lock order to protect the last active admin.
@@ -243,6 +263,10 @@ public class UserAccountService {
                     && users.countActiveUsersWithRole(Role.ADMIN) <= 1) {
                 throw lastAdministratorRequired();
             }
+            if (request.status() == AccountStatus.DISABLED && actorId.equals(id)) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT, "SELF_LOCK_NOT_ALLOWED", "Administrators cannot lock their own account");
+            }
             if (request.status() == AccountStatus.ACTIVE && user.getRoles().isEmpty()) {
                 throw new ApiException(
                         HttpStatus.CONFLICT,
@@ -258,7 +282,8 @@ public class UserAccountService {
         UserResponse after = describe(user);
         String action =
                 previousStatus == user.getStatus() ? Action.UPDATE : user.isActive() ? Action.UNLOCK : Action.LOCK;
-        audit.record(actorId, Entity.ACCOUNT, id, action, before, snapshot(after), null);
+        String reason = previousStatus == user.getStatus() ? null : blankToNull(request.reason());
+        audit.record(actorId, Entity.ACCOUNT, id, action, before, snapshot(after), reason);
         return after;
     }
 

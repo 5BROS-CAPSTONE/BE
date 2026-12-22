@@ -11,6 +11,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.Authentication;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -20,6 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.fivebros.backend.audit.dto.AuditEventResponse;
 import com.fivebros.backend.audit.dto.AuditQuery;
 import com.fivebros.backend.common.PageResponse;
+import com.fivebros.backend.security.Permission;
+import com.fivebros.backend.security.Role;
 
 @Validated
 @RestController
@@ -36,10 +39,13 @@ public class AuditController {
     @GetMapping
     @Operation(
             summary = "Tìm và phân trang nhật ký thao tác",
-            description = "Admin. Mới nhất trước. search khớp mã đối tượng, lý do, email hoặc họ tên người thực hiện. "
-                    + "involving lấy cả việc một tài khoản làm lẫn việc người khác làm trên tài khoản đó. "
-                    + "from và to là thời điểm ISO-8601, ví dụ 2026-12-12T00:00:00Z.")
-    @PreAuthorize("hasAuthority('audit:read')")
+            description =
+                    "Admin xem toàn bộ; Manager chỉ xem sự kiện nghiệp vụ (cánh đồng, drone, UAV Profile, phiếu). "
+                            + "Mới nhất trước. search khớp mã đối tượng, lý do, email hoặc họ tên người thực hiện. "
+                            + "involving lấy cả việc một tài khoản làm lẫn việc người khác làm trên tài khoản đó. "
+                            + "actorRole lọc theo vai trò lúc thao tác. "
+                            + "from và to là thời điểm ISO-8601, ví dụ 2026-12-12T00:00:00Z.")
+    @PreAuthorize("hasAnyAuthority('audit:read', 'audit:read-operations')")
     public PageResponse<AuditEventResponse> list(
             @RequestParam(defaultValue = "") @Size(max = 120) String search,
             @RequestParam(required = false) UUID actorId,
@@ -49,8 +55,13 @@ public class AuditController {
             @RequestParam(required = false) @Size(max = 64) String actionCode,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant from,
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) Instant to,
+            @RequestParam(required = false) UUID ticketId,
+            @RequestParam(required = false) Role actorRole,
             @RequestParam(defaultValue = "0") @Min(0) int page,
-            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size) {
+            @RequestParam(defaultValue = "20") @Min(1) @Max(100) int size,
+            Authentication authentication) {
+        boolean everything = authentication.getAuthorities().stream()
+                .anyMatch(granted -> Permission.AUDIT_READ.authority().equals(granted.getAuthority()));
         return audit.search(
                 new AuditQuery(
                         search,
@@ -60,7 +71,10 @@ public class AuditController {
                         blankToNull(entityKey),
                         blankToNull(actionCode),
                         from,
-                        to),
+                        to,
+                        ticketId,
+                        actorRole),
+                everything,
                 page,
                 size);
     }
