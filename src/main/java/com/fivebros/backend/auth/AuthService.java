@@ -3,12 +3,14 @@ package com.fivebros.backend.auth;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +18,10 @@ import org.springframework.transaction.annotation.Transactional;
 import com.fivebros.backend.account.EmailAddress;
 import com.fivebros.backend.account.UserAccount;
 import com.fivebros.backend.account.UserAccountRepository;
-import com.fivebros.backend.account.dto.UserResponse;
+import com.fivebros.backend.account.UserAccountService;
+import com.fivebros.backend.audit.AuditCodes.Action;
+import com.fivebros.backend.audit.AuditCodes.Entity;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.auth.dto.ChangePasswordRequest;
 import com.fivebros.backend.auth.dto.LoginRequest;
 import com.fivebros.backend.auth.dto.LoginResponse;
@@ -30,31 +35,65 @@ public class AuthService {
 
     private final AuthenticationManager authenticationManager;
     private final UserAccountRepository users;
+    private final UserAccountService accounts;
     private final AuthSessionRepository sessions;
     private final JwtTokenService tokens;
     private final JwtProperties properties;
     private final PasswordEncoder passwords;
+    private final AuditService audit;
     private final Clock clock;
 
     public AuthService(
             AuthenticationManager authenticationManager,
             UserAccountRepository users,
+            UserAccountService accounts,
             AuthSessionRepository sessions,
             JwtTokenService tokens,
             JwtProperties properties,
             PasswordEncoder passwords,
+            AuditService audit,
             Clock clock) {
         this.authenticationManager = authenticationManager;
         this.users = users;
+        this.accounts = accounts;
         this.sessions = sessions;
         this.tokens = tokens;
         this.properties = properties;
         this.passwords = passwords;
+        this.audit = audit;
         this.clock = clock;
     }
 
     @Transactional
     public LoginResponse login(LoginRequest request) {
+        try {
+            return authenticate(request);
+        } catch (AuthenticationException failure) {
+            recordFailedLogin(request.email(), "BAD_CREDENTIALS");
+            throw failure;
+        } catch (ApiException failure) {
+            recordFailedLogin(request.email(), failure.code());
+            throw failure;
+        }
+    }
+
+    /**
+     * Ghi lần đăng nhập bị từ chối trong transaction riêng, vì transaction đăng nhập sẽ rollback. Gắn với tài khoản
+     * nếu email có thật; không ghi mật khẩu đã nhập.
+     */
+    private void recordFailedLogin(String rawEmail, String reason) {
+        String email = EmailAddress.normalize(rawEmail);
+        UUID accountId = users.findByEmail(email).map(UserAccount::getId).orElse(null);
+        audit.recordIndependently(
+                null,
+                Entity.ACCOUNT,
+                accountId == null ? email : accountId,
+                Action.LOGIN_FAILED,
+                Map.of("email", email),
+                reason);
+    }
+
+    private LoginResponse authenticate(LoginRequest request) {
         if (request.password().getBytes(StandardCharsets.UTF_8).length > PasswordPolicy.MAX_UTF8_BYTES) {
             throw new BadCredentialsException("Invalid credentials");
         }
@@ -72,12 +111,13 @@ public class AuthService {
         }
         Instant now = clock.instant();
         AuthSession session = sessions.save(new AuthSession(user, now, now.plus(properties.tokenTtl())));
+        audit.record(user.getId(), Entity.ACCOUNT, user.getId(), Action.LOGIN, null, null, null);
         return new LoginResponse(
                 tokens.issue(session),
                 "Bearer",
                 properties.tokenTtl().toSeconds(),
                 session.getExpiresAt(),
-                UserResponse.from(user));
+                accounts.describe(user));
     }
 
     @Transactional
@@ -101,10 +141,12 @@ public class AuthService {
         }
         user.changePassword(passwords.encode(request.newPassword()), now);
         sessions.revokeAllForUser(userId, now);
+        audit.record(userId, Entity.ACCOUNT, userId, Action.CHANGE_PASSWORD, null, null, null);
     }
 
     @Transactional
     public void logout(UUID userId, UUID sessionId) {
         sessions.revoke(sessionId, userId, clock.instant());
+        audit.record(userId, Entity.ACCOUNT, userId, Action.LOGOUT, null, null, null);
     }
 }

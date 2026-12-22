@@ -82,8 +82,6 @@ class OneRolePerAccountIntegrationTest extends ApiIntegrationTest {
                                 "mot-vai-tro-2@example.test",
                                 "fullName",
                                 "Mot Vai Tro",
-                                "password",
-                                PASSWORD,
                                 "roles",
                                 Set.of("CUSTOMER")))))
                 .andExpect(status().isCreated())

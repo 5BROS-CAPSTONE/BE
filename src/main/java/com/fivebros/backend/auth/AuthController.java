@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.fivebros.backend.account.UserAccountService;
 import com.fivebros.backend.account.dto.UserResponse;
+import com.fivebros.backend.auth.dto.ActivateAccountRequest;
 import com.fivebros.backend.auth.dto.ChangePasswordRequest;
 import com.fivebros.backend.auth.dto.LoginRequest;
 import com.fivebros.backend.auth.dto.LoginResponse;
@@ -45,6 +46,21 @@ public class AuthController {
             description = "Dùng email và mật khẩu do Admin cung cấp. Copy accessToken vào nút Authorize.")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(authentication.login(request));
+    }
+
+    @PostMapping("/activate")
+    @SecurityRequirements
+    @Operation(
+            summary = "Khách hàng kích hoạt tài khoản bằng link",
+            description = "Không cần đăng nhập. Token lấy từ link Admin gửi; link dùng một lần và hết hạn sau 72 giờ. "
+                    + "Thành công thì khách đăng nhập bằng email và mật khẩu vừa đặt; mọi phiên cũ bị thu hồi.")
+    @ApiResponse(responseCode = "204", description = "Đã đặt mật khẩu")
+    @ApiResponse(
+            responseCode = "400",
+            description = "ACTIVATION_TOKEN_INVALID, ACTIVATION_TOKEN_EXPIRED hoặc mật khẩu không hợp lệ")
+    public ResponseEntity<Void> activate(@Valid @RequestBody ActivateAccountRequest request) {
+        users.activate(request.token(), request.password());
+        return ResponseEntity.noContent().build();
     }
 
     @PostMapping("/logout")

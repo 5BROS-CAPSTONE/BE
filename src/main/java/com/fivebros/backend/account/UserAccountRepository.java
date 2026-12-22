@@ -30,11 +30,20 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UUID> 
     @Query("""
             select user from UserAccount user
             where (:status is null or user.status = :status)
+              and (:role is null or :role member of user.roles)
               and (:search = ''
                    or lower(user.email) like concat('%', :search, '%')
-                   or lower(user.fullName) like concat('%', :search, '%'))
+                   or lower(user.fullName) like concat('%', :search, '%')
+                   or exists (
+                       select profile.userId from CustomerProfile profile
+                       where profile.userId = user.id
+                         and lower(profile.displayName) like concat('%', :search, '%')))
             """)
-    Page<UserAccount> search(@Param("search") String search, @Param("status") AccountStatus status, Pageable pageable);
+    Page<UserAccount> search(
+            @Param("search") String search,
+            @Param("status") AccountStatus status,
+            @Param("role") Role role,
+            Pageable pageable);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select user from UserAccount user where user.id = :id")
