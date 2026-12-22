@@ -11,7 +11,8 @@ public enum Role {
                     Permission.AREA_CREATE,
                     Permission.AREA_UPDATE,
                     Permission.UAV_PROFILE_READ,
-                    Permission.DRONE_READ)),
+                    Permission.DRONE_READ,
+                    Permission.AUDIT_READ_OPERATIONS)),
     EXPERT(
             "Domain & Safety Expert",
             Set.of(Permission.UAV_PROFILE_READ, Permission.UAV_PROFILE_CREATE, Permission.UAV_PROFILE_UPDATE)),

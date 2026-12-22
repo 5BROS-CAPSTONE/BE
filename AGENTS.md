@@ -49,6 +49,20 @@ Nó là lưới an toàn, không thay cho việc tự chạy `verify` ở trên.
 - **Mỗi module một package** như `account`, `auth`, `security`, `fleet`, với `dto/` riêng.
 - **Lỗi nghiệp vụ** ném `ApiException` với `HttpStatus` phù hợp, không trả message thô ra client. `include-message` và `include-stacktrace` đang tắt có chủ đích.
 - **Không hard-code thời gian**: dùng `Clock` đã cấu hình trong `config/` để test còn kiểm soát được.
+- **Permission** (TECH-03): tên dạng `tài-nguyên:hành-động`, chữ thường, nhiều từ nối bằng `-`, ví dụ `drone:update`.
+  Hành động dùng `read`, `create`, `update`; việc có người duyệt riêng mới đặt tên riêng, ví dụ `user:assign-roles`.
+  Thêm vào `Permission.java`, gán trong `Role.java`, chặn ở controller bằng `@PreAuthorize`. FE thêm cùng tên trong
+  `src/auth/model.ts`.
+- **Quyền theo dữ liệu** (AUTH-03): API trên phiếu và lượt bay phải gọi `TicketAccessService` trong service, ngoài
+  permission của vai trò.
+- **Nhật ký** (AUTH-05): mọi thao tác ghi gọi `AuditService.record` trong cùng transaction; việc thuộc một phiếu thì gọi
+  `recordForTicket`. Mã đối tượng và hành động thêm vào `AuditCodes`; loại nghiệp vụ Manager được xem thì thêm vào
+  `Entity.OPERATIONS`. Không đưa mật khẩu, hash hay token vào before/after.
+  API ghi thành công mà không để lại dòng `audit_events` thì test đỏ (`AuditCoverage` trong `support/`). Database chặn
+  sửa và xoá `audit_events`; vai trò lúc thao tác và lần bị trả 403 được ghi tự động.
+- **Nhật ký DSS**: mỗi lần đánh giá lưu một dòng `flight_assessments` mới kèm `input_snapshot`, model, bộ luật và kết quả;
+  không ghi đè lần cũ. Người bấm đánh giá, bật/ngưng model, sửa luật hay ngưỡng, và quyết định cất cánh khác khuyến nghị
+  phải ghi thêm `audit_events`.
 - **Commit message** dạng `loại(phạm vi): mô tả`, ví dụ `feat(fleet): API tạo drone`.
 
 ## Viết test

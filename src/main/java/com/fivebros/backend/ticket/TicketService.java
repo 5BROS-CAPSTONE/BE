@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -19,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import com.fivebros.backend.audit.AuditCodes;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.ticket.dto.TicketDtos.*;
 
@@ -30,6 +33,7 @@ class TicketService {
     private final TicketData data;
     private final ObjectMapper json;
     private final Clock clock;
+    private final AuditService audit;
 
     TicketService(
             TicketRepository tickets,
@@ -37,13 +41,15 @@ class TicketService {
             TicketRequirements requirements,
             TicketData data,
             ObjectMapper json,
-            Clock clock) {
+            Clock clock,
+            AuditService audit) {
         this.tickets = tickets;
         this.revisions = revisions;
         this.requirements = requirements;
         this.data = data;
         this.json = json;
         this.clock = clock;
+        this.audit = audit;
     }
 
     @Transactional
@@ -65,6 +71,7 @@ class TicketService {
         tickets.saveAndFlush(ticket);
         ObjectNode details = json.createObjectNode().put("code", ticket.code).put("toStatus", DRAFT.name());
         data.event(ticket, customer, customer, "DRAFT_CREATED", null, details, now);
+        audit(ticket, customer, AuditCodes.Action.CREATE, null, snapshot(ticket), null);
         return summary(ticket);
     }
 
@@ -88,6 +95,10 @@ class TicketService {
         ticket.title = request.title().strip();
         touch(ticket, customer, now);
         tickets.flush();
+        // Manager đọc được nhật ký phiếu nhưng không được xem bản nháp, nên chỉ ghi phần nào đã lưu.
+        ObjectNode saved = snapshot(ticket);
+        saved.put("savedField", request.field() != null).put("savedMission", request.mission() != null);
+        audit(ticket, customer, AuditCodes.Action.UPDATE, null, saved, null);
         return summary(ticket);
     }
 
@@ -122,14 +133,17 @@ class TicketService {
 
     @Transactional
     public Comment addComment(UUID id, UUID actor, boolean customer, CommentInput comment) {
-        visible(id, actor, customer);
-        return data.addComment(id, actor, customer, comment.content().strip(), clock.instant());
+        Ticket ticket = visible(id, actor, customer);
+        Comment added = data.addComment(id, actor, customer, comment.content().strip(), clock.instant());
+        audit(ticket, actor, AuditCodes.Action.COMMENT, null, Map.of("commentId", added.id()), null);
+        return added;
     }
 
     @Transactional
     public Summary act(UUID id, UUID actor, boolean customer, Command command) {
         Ticket ticket = locked(id, actor, customer, command.version());
         TicketStatus before = ticket.status;
+        ObjectNode auditBefore = snapshot(ticket);
         UUID previousAssignee = ticket.currentAssigneeId;
         Instant now = now();
         ObjectNode event = json.createObjectNode();
@@ -215,6 +229,7 @@ class TicketService {
         tickets.flush();
         UUID recipient = Objects.equals(previousAssignee, ticket.currentAssigneeId) ? null : ticket.currentAssigneeId;
         UUID eventId = data.event(ticket, actor, recipient, command.action().name(), command.reason(), event, now);
+        audit(ticket, actor, command.action().name(), auditBefore, snapshot(ticket), command.reason());
         switch (command.action()) {
             case SUBMIT, ACCEPT, REJECT, REQUEST_INFORMATION, PROPOSE_CHANGE, RESOLVE, CANCEL ->
                 data.notifyCustomer(ticket, command.action().name(), eventId, now);
@@ -409,6 +424,22 @@ class TicketService {
 
     private static boolean isMission(Ticket ticket) {
         return Kind.MISSION_REQUEST.name().equals(ticket.ticketType);
+    }
+
+    /** Ghi vào nhật ký hệ thống; nội dung trao đổi chi tiết vẫn nằm ở ticket_events và ticket_messages. */
+    void audit(Ticket ticket, UUID actor, String action, Object before, Object after, String reason) {
+        audit.recordForTicket(ticket.id, actor, AuditCodes.Entity.TICKET, ticket.id, action, before, after, reason);
+    }
+
+    private ObjectNode snapshot(Ticket ticket) {
+        return audit.pick(
+                summary(ticket),
+                "code",
+                "kind",
+                "status",
+                "assignedManagerId",
+                "currentAssigneeId",
+                "resolutionOutcome");
     }
 
     private static void touch(Ticket ticket, UUID actor, Instant now) {

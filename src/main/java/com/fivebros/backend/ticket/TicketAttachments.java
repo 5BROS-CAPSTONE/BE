@@ -10,6 +10,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.slf4j.Logger;
@@ -23,6 +24,7 @@ import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 
+import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.ticket.dto.TicketDtos.Attachment;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldAction;
@@ -82,6 +84,13 @@ class TicketAttachments {
                 null,
                 json.createObjectNode().put("attachmentId", attachmentId.toString()),
                 item.uploadedAt());
+        tickets.audit(
+                ticket,
+                actor,
+                AuditCodes.Action.UPLOAD_DOCUMENT,
+                null,
+                Map.of("attachmentId", attachmentId, "sizeBytes", size),
+                null);
         return item;
     }
 
@@ -118,6 +127,8 @@ class TicketAttachments {
                     null,
                     json.createObjectNode().put("attachmentId", attachment.toString()),
                     clock.instant());
+            tickets.audit(
+                    ticket, actor, AuditCodes.Action.REMOVE_DOCUMENT, Map.of("attachmentId", attachment), null, null);
         }
     }
 

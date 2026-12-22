@@ -27,6 +27,8 @@ import com.fivebros.backend.auth.dto.ChangePasswordRequest;
 import com.fivebros.backend.auth.dto.LoginRequest;
 import com.fivebros.backend.auth.dto.LoginResponse;
 import com.fivebros.backend.auth.dto.PermissionsResponse;
+import com.fivebros.backend.auth.dto.RefreshRequest;
+import com.fivebros.backend.auth.dto.UpdateMyProfileRequest;
 
 @RestController
 @RequestMapping("/api/v1/auth")
@@ -45,9 +47,27 @@ public class AuthController {
     @SecurityRequirements
     @Operation(
             summary = "Đăng nhập và lấy JWT",
-            description = "Dùng email và mật khẩu do Admin cung cấp. Copy accessToken vào nút Authorize.")
+            description = "Dùng email và mật khẩu do Admin cung cấp. Copy accessToken vào nút Authorize. "
+                    + "Sai mật khẩu 5 lần trong 15 phút thì email đó tạm bị chặn (429 TOO_MANY_LOGIN_ATTEMPTS).")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(authentication.login(request));
+    }
+
+    @PostMapping("/refresh")
+    @SecurityRequirements
+    @Operation(
+            summary = "Gia hạn phiên bằng refresh token",
+            description =
+                    "Không cần access token, vì access token có thể đã hết hạn. Trả access token và refresh token "
+                            + "mới; refresh token cũ hết hiệu lực ngay. Phiên kéo dài tối đa tới refreshExpiresAt rồi phải "
+                            + "đăng nhập lại.")
+    @ApiResponse(responseCode = "200", description = "Đã gia hạn phiên")
+    @ApiResponse(
+            responseCode = "401",
+            description = "REFRESH_TOKEN_INVALID: token sai, đã dùng, hết hạn hoặc phiên đã bị thu hồi",
+            content = @Content)
+    public ResponseEntity<LoginResponse> refresh(@Valid @RequestBody RefreshRequest request) {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(authentication.refresh(request));
     }
 
     @PostMapping("/activate")
@@ -94,6 +114,21 @@ public class AuthController {
             description = "Quyền được lấy từ role hiện tại trong database.")
     public UserResponse me(@AuthenticationPrincipal Jwt jwt) {
         return users.get(UUID.fromString(jwt.getSubject()));
+    }
+
+    @PutMapping("/me")
+    @Operation(
+            summary = "Tự sửa hồ sơ của mình",
+            description = "Đổi họ tên; khách hàng đổi thêm tên khách hàng và số điện thoại. Email, vai trò và trạng "
+                    + "thái chỉ Admin đổi được. Ghi vào nhật ký thao tác.")
+    @ApiResponse(responseCode = "200", description = "Hồ sơ sau khi sửa")
+    @ApiResponse(
+            responseCode = "400",
+            description = "Dữ liệu không hợp lệ, hoặc CUSTOMER_PROFILE_NOT_ALLOWED khi nhân viên gửi hồ sơ khách hàng",
+            content = @Content)
+    @ApiResponse(responseCode = "401", description = "Chưa đăng nhập hoặc phiên không còn hiệu lực", content = @Content)
+    public UserResponse updateMe(@AuthenticationPrincipal Jwt jwt, @Valid @RequestBody UpdateMyProfileRequest request) {
+        return users.updateOwnProfile(UUID.fromString(jwt.getSubject()), request.fullName(), request.customerProfile());
     }
 
     @GetMapping("/me/permissions")

@@ -27,8 +27,8 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
 
     private static final String PATH = "/api/v1/auth/me/permissions";
 
-    private static final List<String> MANAGER_PERMISSIONS =
-            List.of("area:create", "area:read", "area:update", "drone:read", "uav-profile:read");
+    private static final List<String> MANAGER_PERMISSIONS = List.of(
+            "area:create", "area:read", "area:update", "audit:read-operations", "drone:read", "uav-profile:read");
 
     @Test
     void adminReceivesEveryPermissionInAscendingOrder() throws Exception {

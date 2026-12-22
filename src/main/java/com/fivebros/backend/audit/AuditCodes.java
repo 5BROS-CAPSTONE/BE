@@ -1,5 +1,7 @@
 package com.fivebros.backend.audit;
 
+import java.util.Set;
+
 /**
  * Mã loại đối tượng và mã hành động ghi vào audit_events. FE dịch các mã này sang tiếng Việt, nên thêm mã mới
  * thì thêm nhãn bên FE. Mã cũ không đổi tên, vì dòng nhật ký đã ghi giữ nguyên mã.
@@ -17,6 +19,15 @@ public final class AuditCodes {
         public static final String FIELD = "FIELD";
         public static final String UAV_PROFILE = "UAV_PROFILE";
         public static final String DRONE = "DRONE";
+        public static final String TICKET = "TICKET";
+        /** Một API bị gọi mà không có quyền; entityKey là phương thức và đường dẫn. */
+        public static final String API = "API";
+
+        /**
+         * Loại đối tượng người có quyền audit:read-operations được xem. Liệt kê loại được phép chứ không liệt kê
+         * loại cấm, nên loại mới chỉ hiện với Manager khi được thêm vào đây.
+         */
+        public static final Set<String> OPERATIONS = Set.of(FARM, FIELD, UAV_PROFILE, DRONE, TICKET);
     }
 
     public static final class Action {
@@ -27,6 +38,7 @@ public final class AuditCodes {
         public static final String LOGOUT = "LOGOUT";
         public static final String CHANGE_PASSWORD = "CHANGE_PASSWORD";
         public static final String ACTIVATE = "ACTIVATE_ACCOUNT";
+        public static final String ACCESS_DENIED = "ACCESS_DENIED";
         public static final String CREATE = "CREATE";
         public static final String UPDATE = "UPDATE";
         public static final String LOCK = "LOCK";
@@ -35,5 +47,10 @@ public final class AuditCodes {
         public static final String RESET_PASSWORD = "RESET_PASSWORD";
         public static final String ISSUE_ACTIVATION_LINK = "ISSUE_ACTIVATION_LINK";
         public static final String REPLACE_BOUNDARY = "REPLACE_BOUNDARY";
+        /** Các bước xử lý phiếu dùng thẳng tên TicketDtos.Action (SUBMIT, ACCEPT, RESOLVE…). */
+        public static final String COMMENT = "COMMENT";
+
+        public static final String UPLOAD_DOCUMENT = "UPLOAD_DOCUMENT";
+        public static final String REMOVE_DOCUMENT = "REMOVE_DOCUMENT";
     }
 }

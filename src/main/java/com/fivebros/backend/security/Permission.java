@@ -15,7 +15,9 @@ public enum Permission {
     DRONE_CREATE("drone:create"),
     DRONE_UPDATE("drone:update"),
     /** Xem nhật ký thao tác toàn hệ thống (AUTH-05). Chỉ ADMIN có, qua Permission.values(). */
-    AUDIT_READ("audit:read");
+    AUDIT_READ("audit:read"),
+    /** Xem nhật ký nghiệp vụ: không gồm đăng nhập, tài khoản và hồ sơ khách hàng. */
+    AUDIT_READ_OPERATIONS("audit:read-operations");
 
     private final String authority;
 

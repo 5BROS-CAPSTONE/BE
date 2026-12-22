@@ -24,4 +24,23 @@ interface TicketRepository extends JpaRepository<Ticket, UUID> {
             or (t.assignedManagerId is null and t.status = com.fivebros.backend.ticket.TicketStatus.SUBMITTED)
             """)
     Page<Ticket> findManagerQueue(@Param("actor") UUID actor, Pageable pageable);
+
+    /** Operator của phiên bản kế hoạch mới nhất; đổi Operator thì người cũ mất quyền ngay. */
+    @Query(value = """
+            SELECT plan.operator_id FROM public.flight_plan_versions plan
+            WHERE plan.record_id = :recordId
+            ORDER BY plan.plan_version DESC
+            LIMIT 1
+            """, nativeQuery = true)
+    Optional<UUID> findAssignedOperator(@Param("recordId") UUID recordId);
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1 FROM public.flight_plan_versions plan
+                WHERE plan.ticket_id = :ticketId AND plan.operator_id = :operatorId
+                  AND plan.plan_version = (
+                      SELECT max(latest.plan_version) FROM public.flight_plan_versions latest
+                      WHERE latest.record_id = plan.record_id))
+            """, nativeQuery = true)
+    boolean hasRecordAssignedTo(@Param("ticketId") UUID ticketId, @Param("operatorId") UUID operatorId);
 }

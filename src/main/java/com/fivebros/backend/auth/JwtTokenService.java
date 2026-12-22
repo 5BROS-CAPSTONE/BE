@@ -1,5 +1,7 @@
 package com.fivebros.backend.auth;
 
+import java.time.Instant;
+
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.security.oauth2.jwt.JwtClaimsSet;
@@ -20,12 +22,12 @@ public class JwtTokenService {
         this.properties = properties;
     }
 
-    public String issue(AuthSession session) {
+    public String issue(AuthSession session, Instant issuedAt) {
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer(properties.issuer())
                 .subject(session.getUser().getId().toString())
                 .id(session.getId().toString())
-                .issuedAt(session.getCreatedAt())
+                .issuedAt(issuedAt)
                 .expiresAt(session.getExpiresAt())
                 .build();
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).type("JWT").build();

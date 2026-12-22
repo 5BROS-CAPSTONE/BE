@@ -43,9 +43,13 @@ Các module nghiệp vụ tiếp theo có thể thêm package riêng như `fleet
 
 | Mã | Chức năng |
 |---|---|
-| AUTH-01 | Đăng nhập bằng email/mật khẩu, JWT có thời hạn, đăng xuất thu hồi phiên hiện tại, xem hồ sơ và tự đổi mật khẩu |
+| AUTH-01 | Đăng nhập bằng email/mật khẩu, JWT có thời hạn, gia hạn phiên bằng refresh token, đăng xuất thu hồi phiên hiện tại, xem hồ sơ và tự đổi mật khẩu |
 | AUTH-02 | Admin tạo, xem, tìm kiếm, phân trang và sửa tài khoản; có thể đặt lại mật khẩu |
-| AUTH-03 | Sáu role cố định, gán/thay thế role, kiểm tra quyền trên API |
+| AUTH-03 | Sáu role cố định, gán/thay thế role, kiểm tra quyền trên API; quyền trên từng phiếu và lượt bay ở `TicketAccessService` |
+| AUTH-04 | Khóa/mở khóa tài khoản kèm lý do, thu hồi phiên khi khóa; Admin không tự khóa mình |
+| AUTH-05 | Ghi và xem nhật ký thao tác; Admin xem toàn bộ, Manager chỉ xem sự kiện nghiệp vụ; lưu vai trò lúc thao tác và lần bị từ chối quyền; database chặn sửa, xoá |
+| AUTH-06 | Người đang đăng nhập tự sửa họ tên; khách hàng sửa thêm tên khách hàng và số điện thoại |
+| AUTH-07 | Sai mật khẩu 5 lần trong 15 phút thì email đó tạm bị chặn (429 `TOO_MANY_LOGIN_ATTEMPTS`) |
 
 Role cố định: `ADMIN`, `MANAGER`, `EXPERT`, `OPERATOR`, `TECHNICIAN`, `CUSTOMER`. `CUSTOMER` không có permission nội bộ;
 API dành cho khách hàng kiểm tra quyền sở hữu dữ liệu riêng. `ANALYST` đã bỏ (TECH-08).
@@ -180,8 +184,10 @@ Swagger mô tả API và gửi request thật; việc kiểm tra quyền vẫn d
 | Method | Endpoint | Quyền |
 |---|---|---|
 | POST | `/api/v1/auth/login` | Công khai |
+| POST | `/api/v1/auth/refresh` | Công khai; cần refresh token |
 | POST | `/api/v1/auth/logout` | Đã đăng nhập |
 | GET | `/api/v1/auth/me` | Đã đăng nhập |
+| PUT | `/api/v1/auth/me` | Đã đăng nhập; chỉ sửa hồ sơ của mình |
 | PUT | `/api/v1/auth/password` | Đã đăng nhập; tự đổi mật khẩu |
 | GET | `/api/v1/users?search=&status=ACTIVE&page=0&size=20` | Admin; `status` tùy chọn |
 | GET | `/api/v1/users/{id}` | Admin |
@@ -190,6 +196,7 @@ Swagger mô tả API và gửi request thật; việc kiểm tra quyền vẫn d
 | PUT | `/api/v1/users/{id}/password` | Admin; đặt lại mật khẩu |
 | PUT | `/api/v1/users/{id}/roles` | Admin |
 | GET | `/api/v1/roles` | Admin |
+| GET | `/api/v1/audit-events` | Admin; Manager chỉ thấy sự kiện nghiệp vụ |
 
 `PUT /users/{id}` cập nhật email, fullName và trường `status` tùy chọn. Bỏ `status` để giữ
 trạng thái hiện tại. `PUT /users/{id}/password` chỉ nhận `password`, mã hóa trước khi lưu
@@ -245,6 +252,8 @@ Migration `internal_accounts_only` giữ nguyên dữ liệu và lịch sử Fly
 trong DB để bảo toàn lịch sử, nhưng không còn được đọc/ghi hay trả ra API.
 
 JWT mặc định sống 30 phút. Đổi bằng `AUTH_TOKEN_TTL`, ví dụ `PT1H`.
+Đăng nhập trả kèm `refreshToken`; gửi vào `POST /auth/refresh` để lấy cặp token mới. Mỗi refresh token dùng một lần,
+database chỉ lưu hash. Phiên gia hạn được tối đa 12 giờ kể từ lúc đăng nhập, đổi bằng `AUTH_SESSION_MAX_AGE`.
 Mỗi request kiểm tra phiên và lấy quyền hiện tại từ database, nên logout và đổi role
 có hiệu lực ngay trên những request kế tiếp. Đăng xuất chỉ thu hồi phiên đang sử dụng.
 

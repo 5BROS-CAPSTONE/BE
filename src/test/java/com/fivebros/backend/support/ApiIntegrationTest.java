@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -28,7 +29,13 @@ import com.fivebros.backend.account.UserAccountRepository;
 import com.fivebros.backend.auth.AuthSessionRepository;
 import com.fivebros.backend.security.Role;
 
-@SpringBootTest(properties = "spring.config.import=")
+@SpringBootTest(
+        properties = {
+            "spring.config.import=",
+            "spring.jpa.properties.hibernate.session_factory.statement_inspector="
+                    + "com.fivebros.backend.support.AuditCoverage$Inspector"
+        })
+@Import(AuditCoverage.class)
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 public abstract class ApiIntegrationTest {
@@ -75,8 +82,8 @@ public abstract class ApiIntegrationTest {
     @BeforeEach
     void prepareAccounts() {
         // Nhật ký trỏ khóa ngoại vào user_accounts, nên xóa trước tài khoản. AuditEvent là entity Immutable nên
-        // xóa bằng SQL thay vì bulk delete của JPA.
-        auditCleanup.update("DELETE FROM public.audit_events");
+        // xóa bằng SQL; database chặn DELETE trên bảng này nên dùng TRUNCATE.
+        clearAuditEvents();
         sessions.deleteAllInBatch();
         activationTokens.deleteAllInBatch();
         customerProfiles.deleteAllInBatch();
@@ -86,6 +93,10 @@ public abstract class ApiIntegrationTest {
                 new UserAccount("admin@example.test", "Administrator", hash, Set.of(Role.ADMIN), clock.instant()));
         operator = users.saveAndFlush(
                 new UserAccount("operator@example.test", "Operator", hash, Set.of(Role.OPERATOR), clock.instant()));
+    }
+
+    protected void clearAuditEvents() {
+        auditCleanup.execute("TRUNCATE public.audit_events");
     }
 
     protected String login(UserAccount user) throws Exception {
