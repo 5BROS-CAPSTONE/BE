@@ -23,6 +23,9 @@ public class Ticket {
     @Column(nullable = false, columnDefinition = "text")
     String code;
 
+    @Column(nullable = false, columnDefinition = "text")
+    String title;
+
     @Column(nullable = false)
     UUID createdBy;
 
@@ -44,6 +47,8 @@ public class Ticket {
     UUID customerId;
 
     UUID assignedManagerId;
+
+    UUID currentAssigneeId;
 
     @Column(length = 32)
     String resolutionOutcome;

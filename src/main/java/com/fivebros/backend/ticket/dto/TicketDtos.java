@@ -1,0 +1,142 @@
+package com.fivebros.backend.ticket.dto;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Size;
+
+import tools.jackson.databind.JsonNode;
+
+import com.fivebros.backend.area.dto.PolygonGeometry;
+import com.fivebros.backend.ticket.TicketStatus;
+
+public final class TicketDtos {
+    private TicketDtos() {}
+
+    public enum Kind {
+        FIELD_REQUEST,
+        MISSION_REQUEST
+    }
+
+    public enum FieldAction {
+        ADD,
+        UPDATE,
+        DEACTIVATE
+    }
+
+    public enum Action {
+        SUBMIT,
+        START_REVIEW,
+        REQUEST_INFORMATION,
+        PROVIDE_INFORMATION,
+        ACCEPT,
+        REJECT,
+        ASSIGN,
+        PROPOSE_CHANGE,
+        ACCEPT_CHANGE,
+        REQUEST_CHANGES,
+        RESOLVE,
+        CLOSE,
+        REOPEN,
+        START_REWORK,
+        CANCEL
+    }
+
+    public enum Outcome {
+        COMPLETED,
+        PARTIALLY_COMPLETED,
+        NOT_COMPLETED
+    }
+
+    public record CreateDraft(
+            @NotNull Kind kind, @NotBlank @Size(max = 500) String title) {}
+
+    public record Draft(
+            @NotNull @PositiveOrZero Long version,
+            @NotBlank @Size(max = 500) String title,
+            @Valid FieldInput field,
+            @Valid MissionInput mission) {}
+
+    public record FieldInput(
+            @NotNull FieldAction action,
+            @NotNull UUID farmId,
+            UUID targetFieldId,
+            @Size(max = 1000) String name,
+            @Size(max = 4000) String address,
+            @Valid PolygonGeometry boundary,
+            @Size(max = 4000) String deactivationReason) {}
+
+    public record FieldView(
+            FieldAction action,
+            UUID farmId,
+            UUID targetFieldId,
+            String name,
+            String address,
+            JsonNode boundary,
+            BigDecimal areaM2,
+            UUID createdFieldId,
+            String deactivationReason) {}
+
+    public record MissionInput(
+            UUID fieldId,
+            UUID missionTypeId,
+            @Size(max = 8000) String objective,
+            Instant requestedStartAt,
+            Instant requestedEndAt,
+            JsonNode parameters) {}
+
+    public record Command(
+            @NotNull @PositiveOrZero Long version,
+            @NotNull Action action,
+            @Size(max = 8000) String content,
+            @Size(max = 4000) String reason,
+            UUID recipientId,
+            Integer revisionNo,
+            Outcome outcome,
+            @Valid MissionInput mission,
+            @Valid FieldInput field) {}
+
+    public record Summary(
+            UUID id,
+            String code,
+            String title,
+            Kind kind,
+            TicketStatus status,
+            UUID customerId,
+            UUID assignedManagerId,
+            UUID currentAssigneeId,
+            Instant acceptedAt,
+            Instant submittedAt,
+            Instant resolvedAt,
+            Instant closedAt,
+            UUID closedBy,
+            String resolutionOutcome,
+            String resolutionReason,
+            long version) {}
+
+    public record Revision(
+            int number, String status, MissionInput requirements, FieldInput field, String changeReason) {}
+
+    public record Event(
+            UUID id,
+            String type,
+            UUID actorId,
+            UUID recipientId,
+            Instant occurredAt,
+            String reason,
+            JsonNode details) {}
+
+    public record Detail(Summary ticket, FieldView field, List<Revision> revisions) {}
+
+    public record CommentInput(@NotBlank @Size(max = 8000) String content) {}
+
+    public record Comment(UUID id, UUID authorId, String content, Instant createdAt) {}
+
+    public record Attachment(UUID id, String fileName, long sizeBytes, Instant uploadedAt, boolean removed) {}
+}
