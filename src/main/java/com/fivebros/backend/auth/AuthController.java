@@ -48,7 +48,7 @@ public class AuthController {
     @Operation(
             summary = "Đăng nhập và lấy JWT",
             description = "Dùng email và mật khẩu do Admin cung cấp. Copy accessToken vào nút Authorize. "
-                    + "Sai mật khẩu 5 lần trong 15 phút thì email đó tạm bị chặn (429 TOO_MANY_LOGIN_ATTEMPTS).")
+                    + "Sai mật khẩu quá số lần Admin cấu hình thì email đó tạm bị chặn (429 TOO_MANY_LOGIN_ATTEMPTS).")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(authentication.login(request));
     }

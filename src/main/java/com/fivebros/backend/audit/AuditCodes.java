@@ -20,6 +20,7 @@ public final class AuditCodes {
         public static final String UAV_PROFILE = "UAV_PROFILE";
         public static final String DRONE = "DRONE";
         public static final String TICKET = "TICKET";
+        public static final String SYSTEM_SETTING = "SYSTEM_SETTING";
         /** Một API bị gọi mà không có quyền; entityKey là phương thức và đường dẫn. */
         public static final String API = "API";
 

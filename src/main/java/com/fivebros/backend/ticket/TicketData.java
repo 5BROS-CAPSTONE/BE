@@ -21,7 +21,6 @@ import com.fivebros.backend.ticket.dto.TicketDtos.FieldView;
 
 @Repository
 class TicketData {
-    private static final long PDF_LIMIT_BYTES = 20_000_000;
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
@@ -80,18 +79,19 @@ class TicketData {
                 .findFirst();
     }
 
+    /** Dung lượng đã kiểm lúc tải lên; Admin hạ giới hạn sau đó thì tài liệu cũ vẫn hợp lệ. */
     boolean hasUploadedPdf(UUID ticket, UUID customer) {
         return exists("""
                 SELECT EXISTS (
                     SELECT 1 FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
                     WHERE m.ticket_id = ? AND m.author_id = ? AND a.mime_type = 'application/pdf'
-                      AND a.size_bytes > 0 AND a.size_bytes < ?
+                      AND a.size_bytes > 0
                       AND NOT EXISTS (
                           SELECT 1 FROM public.ticket_events e WHERE e.ticket_id = m.ticket_id
                               AND e.event_type = 'FIELD_DOCUMENT_REMOVED' AND e.payload->>'attachmentId' = a.id::text
                       )
                 )
-                """, ticket, customer, PDF_LIMIT_BYTES);
+                """, ticket, customer);
     }
 
     Optional<FieldView> field(UUID ticket) {

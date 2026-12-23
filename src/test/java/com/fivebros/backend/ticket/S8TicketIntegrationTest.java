@@ -186,8 +186,21 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                         .header("Authorization", bearer(customerToken)))
                 .andExpect(status().isNoContent());
         saveField(v, true).andExpect(status().isBadRequest());
-        upload(v, "%PDF-1.7\nReplacement\n%%EOF").andExpect(status().isCreated());
-        v = version(saved(saveField(v, true)));
+        String big = "%PDF-1.7\n" + "x".repeat(1_100_000);
+        try {
+            // Admin đặt giới hạn tài liệu 1 MB (CFG-04).
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 1");
+            upload(v, big)
+                    .andExpect(status().is(413))
+                    .andExpect(jsonPath("$.code").value("PDF_TOO_LARGE"));
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 2");
+            upload(v, big).andExpect(status().isCreated());
+            // Hạ giới hạn sau khi đã tải lên thì tài liệu cũ vẫn dùng được.
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 1");
+            v = version(saved(saveField(v, true)));
+        } finally {
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 20");
+        }
         v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
         mvc.perform(post(path() + "/comments")
                         .header("Authorization", bearer(customerToken))

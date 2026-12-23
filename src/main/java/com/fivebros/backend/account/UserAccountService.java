@@ -5,7 +5,6 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Collection;
@@ -39,13 +38,11 @@ import com.fivebros.backend.auth.AuthSessionRepository;
 import com.fivebros.backend.common.PageResponse;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.security.Role;
+import com.fivebros.backend.settings.SystemSettingsService;
 
 @Service
 @Transactional(readOnly = true)
 public class UserAccountService {
-
-    /** Link kích hoạt hết hạn sau 72 giờ; khách chưa kịp dùng thì Admin cấp link mới. */
-    public static final Duration ACTIVATION_LINK_TTL = Duration.ofHours(72);
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -58,6 +55,7 @@ public class UserAccountService {
     private final AuthSessionRepository sessions;
     private final PasswordEncoder passwords;
     private final AuditService audit;
+    private final SystemSettingsService settings;
     private final Clock clock;
 
     public UserAccountService(
@@ -67,6 +65,7 @@ public class UserAccountService {
             AuthSessionRepository sessions,
             PasswordEncoder passwords,
             AuditService audit,
+            SystemSettingsService settings,
             Clock clock) {
         this.users = users;
         this.profiles = profiles;
@@ -74,6 +73,7 @@ public class UserAccountService {
         this.sessions = sessions;
         this.passwords = passwords;
         this.audit = audit;
+        this.settings = settings;
         this.clock = clock;
     }
 
@@ -171,8 +171,8 @@ public class UserAccountService {
         activationTokens.deleteOpenForUser(id);
         String token = randomSecret();
         Instant now = clock.instant();
-        AccountActivationToken saved = activationTokens.saveAndFlush(
-                new AccountActivationToken(id, hash(token), actorId, now, now.plus(ACTIVATION_LINK_TTL)));
+        AccountActivationToken saved = activationTokens.saveAndFlush(new AccountActivationToken(
+                id, hash(token), actorId, now, now.plus(settings.current().activationLinkTtl())));
         audit.record(
                 actorId,
                 Entity.ACCOUNT,

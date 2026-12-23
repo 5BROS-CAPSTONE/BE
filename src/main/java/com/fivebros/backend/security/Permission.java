@@ -17,7 +17,10 @@ public enum Permission {
     /** Xem nhật ký thao tác toàn hệ thống (AUTH-05). Chỉ ADMIN có, qua Permission.values(). */
     AUDIT_READ("audit:read"),
     /** Xem nhật ký nghiệp vụ: không gồm đăng nhập, tài khoản và hồ sơ khách hàng. */
-    AUDIT_READ_OPERATIONS("audit:read-operations");
+    AUDIT_READ_OPERATIONS("audit:read-operations"),
+    /** Cấu hình của phần mềm (CFG-04). Chỉ ADMIN có, qua Permission.values(). */
+    SYSTEM_SETTING_READ("system-setting:read"),
+    SYSTEM_SETTING_UPDATE("system-setting:update");
 
     private final String authority;
 
