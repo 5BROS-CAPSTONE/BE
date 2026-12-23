@@ -30,4 +30,12 @@ public class Battery extends FleetRecord {
     UUID deactivatedBy;
 
     protected Battery() {}
+
+    Battery(UUID actor, Instant now, String serial, BigDecimal capacity, UavProfile profile, LocalDate firstUsedOn) {
+        super(actor, now);
+        serialNumber = serial;
+        nominalCapacityAh = capacity;
+        uavProfile = profile;
+        this.firstUsedOn = firstUsedOn;
+    }
 }

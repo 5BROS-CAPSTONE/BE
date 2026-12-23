@@ -28,6 +28,10 @@ public final class AuditCodes {
          * loại cấm, nên loại mới chỉ hiện với Manager khi được thêm vào đây.
          */
         public static final Set<String> OPERATIONS = Set.of(FARM, FIELD, UAV_PROFILE, DRONE, TICKET);
+
+        public static final String BATTERY = "BATTERY";
+        public static final String BATTERY_IMPORT = "BATTERY_IMPORT";
+        public static final String FLIGHT_RECORD = "FLIGHT_RECORD";
     }
 
     public static final class Action {
@@ -52,5 +56,14 @@ public final class AuditCodes {
 
         public static final String UPLOAD_DOCUMENT = "UPLOAD_DOCUMENT";
         public static final String REMOVE_DOCUMENT = "REMOVE_DOCUMENT";
+        public static final String DRONE_STATUS_CHANGE = "DRONE_STATUS_CHANGE";
+        public static final String MAINTENANCE_START = "MAINTENANCE_START";
+        public static final String MAINTENANCE_CLOSE = "MAINTENANCE_CLOSE";
+        public static final String BATTERY_INSTALL = "BATTERY_INSTALL";
+        public static final String BATTERY_REPLACE = "BATTERY_REPLACE";
+        public static final String BATTERY_DETACH = "BATTERY_DETACH";
+        public static final String RECORD_SOH = "RECORD_SOH";
+        public static final String IMPORT_SOH = "IMPORT_SOH";
+        public static final String RECORD_PREFLIGHT_SOC = "RECORD_PREFLIGHT_SOC";
     }
 }

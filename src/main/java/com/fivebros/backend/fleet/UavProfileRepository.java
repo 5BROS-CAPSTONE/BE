@@ -21,5 +21,7 @@ public interface UavProfileRepository extends JpaRepository<UavProfile, UUID>, J
     @Query(value = "update public.uav_profiles set current_version_id = :versionId where id = :id", nativeQuery = true)
     void selectInitialVersion(UUID id, UUID versionId);
 
+    long countByDeactivatedAtIsNull();
+
     boolean existsByIdentityKeyAndIdNot(String identityKey, UUID id);
 }
