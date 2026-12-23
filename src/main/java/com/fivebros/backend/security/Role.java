@@ -12,14 +12,15 @@ public enum Role {
                     Permission.AREA_UPDATE,
                     Permission.UAV_PROFILE_READ,
                     Permission.DRONE_READ)),
-    EXPERT(
-            "Domain & Safety Expert",
-            Set.of(Permission.UAV_PROFILE_READ, Permission.UAV_PROFILE_CREATE, Permission.UAV_PROFILE_UPDATE)),
+    EXPERT("Domain & Safety Expert", Set.of(Permission.UAV_PROFILE_READ, Permission.UAV_PROFILE_RETIRE)),
     OPERATOR("Drone Operator / Pilot", Set.of()),
     TECHNICIAN(
             "Maintenance Technician",
             Set.of(
                     Permission.UAV_PROFILE_READ,
+                    Permission.UAV_PROFILE_CREATE,
+                    Permission.UAV_PROFILE_UPDATE,
+                    Permission.UAV_PROFILE_RETIRE,
                     Permission.DRONE_READ,
                     Permission.DRONE_CREATE,
                     Permission.DRONE_UPDATE)),

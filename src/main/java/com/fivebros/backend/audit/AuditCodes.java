@@ -17,6 +17,7 @@ public final class AuditCodes {
         public static final String FIELD = "FIELD";
         public static final String UAV_PROFILE = "UAV_PROFILE";
         public static final String DRONE = "DRONE";
+        public static final String BATTERY = "BATTERY";
     }
 
     public static final class Action {

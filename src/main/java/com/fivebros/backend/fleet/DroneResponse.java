@@ -6,6 +6,8 @@ import java.util.UUID;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import com.fivebros.backend.fleet.dto.FleetLifecycleDtos.Reservation;
+
 public record DroneResponse(
         UUID id,
         String serial,
@@ -17,24 +19,28 @@ public record DroneResponse(
         UUID updatedBy,
         Instant createdAt,
         Instant updatedAt,
-        long version) {
-    @Schema(
-            description =
-                    "BAT module is not implemented. integrated=false and batteryIds=null mean unknown, not zero installed batteries.")
+        long version,
+        String unavailableReasonCode,
+        String unavailableReasonDetail,
+        List<Reservation> reservations) {
+    @Schema(description = "Battery IDs for active installations ordered by slot.")
     public record BatteryInstallationResponse(boolean integrated, List<UUID> batteryIds) {}
 
-    static DroneResponse from(Drone drone) {
+    static DroneResponse from(Drone drone, List<UUID> installedIds, List<Reservation> reservations) {
         return new DroneResponse(
                 drone.id,
                 drone.serial,
                 drone.name,
                 drone.status,
                 UavProfileResponse.from(drone.uavProfile),
-                new BatteryInstallationResponse(false, null),
+                new BatteryInstallationResponse(true, installedIds),
                 drone.createdBy,
                 drone.updatedBy,
                 drone.createdAt,
                 drone.updatedAt,
-                drone.version);
+                drone.version,
+                drone.unavailableReasonCode,
+                drone.unavailableReasonDetail,
+                reservations);
     }
 }

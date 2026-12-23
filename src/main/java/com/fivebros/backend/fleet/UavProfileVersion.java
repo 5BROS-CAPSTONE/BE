@@ -110,6 +110,7 @@ public class UavProfileVersion {
         this.versionNo = versionNo;
         createdBy = actor;
         createdAt = now;
+        changeReason = previous == null ? null : UavProfile.clean(request.changeReason());
         operatingWidthM = previous == null ? null : previous.operatingWidthM;
         ProfileSpecifications specs = request.specifications();
         emptyWeightKg = specs.emptyWeightKg();
@@ -128,8 +129,9 @@ public class UavProfileVersion {
         request.capabilities().forEach(value -> capabilities.add(value.toUpperCase(Locale.ROOT)));
         sourceUrl = UavProfile.clean(request.sourceUrl());
         sourceAccessedOn = request.sourceAccessedOn();
-        sourceRecordedBy = UavProfile.clean(request.sourceRecordedBy());
-        dataStatus = request.dataStatus() == null ? ProfileDataStatus.UNVERIFIED : request.dataStatus();
+        dataStatus = request.dataStatus() == ProfileDataStatus.DATASHEET_INCOMPLETE
+                ? ProfileDataStatus.DATASHEET_INCOMPLETE
+                : ProfileDataStatus.UNVERIFIED;
     }
 
     ProfileSpecifications specifications() {
