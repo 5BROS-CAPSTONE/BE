@@ -34,6 +34,7 @@ class TicketService {
     private final ObjectMapper json;
     private final Clock clock;
     private final AuditService audit;
+    private final TicketAccessService access;
 
     TicketService(
             TicketRepository tickets,
@@ -42,7 +43,8 @@ class TicketService {
             TicketData data,
             ObjectMapper json,
             Clock clock,
-            AuditService audit) {
+            AuditService audit,
+            TicketAccessService access) {
         this.tickets = tickets;
         this.revisions = revisions;
         this.requirements = requirements;
@@ -50,6 +52,7 @@ class TicketService {
         this.json = json;
         this.clock = clock;
         this.audit = audit;
+        this.access = access;
     }
 
     @Transactional
@@ -77,8 +80,8 @@ class TicketService {
 
     @Transactional
     public Summary saveDraft(UUID id, UUID customer, Draft request) {
-        Ticket ticket = locked(id, customer, true, request.version());
-        customerInCharge(ticket, customer);
+        Ticket ticket = locked(id, customer, request.version());
+        requireCustomer(ticket, customer);
         boolean supplement = ticket.status == NEEDS_INFO && ticket.acceptedAt == null;
         if (ticket.status != DRAFT && !supplement) {
             throw conflict("Only drafts and requests for pre-acceptance information can be edited here");
@@ -110,7 +113,7 @@ class TicketService {
 
     @Transactional(readOnly = true)
     public Detail detail(UUID id, UUID actor, boolean customer) {
-        Ticket ticket = visible(id, actor, customer);
+        Ticket ticket = visible(id, actor);
         return new Detail(
                 summary(ticket),
                 data.field(id).orElse(null),
@@ -121,27 +124,27 @@ class TicketService {
 
     @Transactional(readOnly = true)
     public List<Event> history(UUID id, UUID actor, boolean customer) {
-        visible(id, actor, customer);
+        visible(id, actor);
         return data.events(id, customer);
     }
 
     @Transactional(readOnly = true)
     public List<Comment> comments(UUID id, UUID actor, boolean customer) {
-        visible(id, actor, customer);
+        visible(id, actor);
         return data.comments(id, customer);
     }
 
     @Transactional
     public Comment addComment(UUID id, UUID actor, boolean customer, CommentInput comment) {
-        Ticket ticket = visible(id, actor, customer);
+        Ticket ticket = visible(id, actor);
         Comment added = data.addComment(id, actor, customer, comment.content().strip(), clock.instant());
         audit(ticket, actor, AuditCodes.Action.COMMENT, null, Map.of("commentId", added.id()), null);
         return added;
     }
 
     @Transactional
-    public Summary act(UUID id, UUID actor, boolean customer, Command command) {
-        Ticket ticket = locked(id, actor, customer, command.version());
+    public Summary act(UUID id, UUID actor, Command command) {
+        Ticket ticket = locked(id, actor, command.version());
         TicketStatus before = ticket.status;
         ObjectNode auditBefore = snapshot(ticket);
         UUID previousAssignee = ticket.currentAssigneeId;
@@ -149,22 +152,22 @@ class TicketService {
         ObjectNode event = json.createObjectNode();
         switch (command.action()) {
             case SUBMIT -> {
-                requireCustomer(ticket, actor, customer);
+                requireCustomer(ticket, actor);
                 requireStatus(ticket, DRAFT);
                 validateSubmission(ticket);
                 ticket.status = SUBMITTED;
                 ticket.submittedAt = now;
                 ticket.currentAssigneeId = ticket.assignedManagerId;
             }
-            case START_REVIEW -> startReview(ticket, actor, customer);
+            case START_REVIEW -> startReview(ticket, actor);
             case REQUEST_INFORMATION -> {
-                requireManagerInCharge(ticket, actor, customer);
+                access.requireProcess(actor, ticket);
                 requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS);
                 requireText(command.content(), "Specify what the customer must provide");
                 handOverToCustomer(ticket, NEEDS_INFO);
             }
             case PROVIDE_INFORMATION -> {
-                requireCustomer(ticket, actor, customer);
+                requireCustomer(ticket, actor);
                 requireStatus(ticket, NEEDS_INFO);
                 if (requirements
                         .find(ticket, RequirementRevisionStatus.WAITING_CUSTOMER)
@@ -175,9 +178,9 @@ class TicketService {
                 if (ticket.acceptedAt == null) validateSubmission(ticket);
                 returnToManager(ticket, ticket.acceptedAt == null ? SUBMITTED : IN_PROGRESS);
             }
-            case ACCEPT -> accept(ticket, actor, customer, now);
+            case ACCEPT -> accept(ticket, actor, now);
             case REJECT -> {
-                requireManagerInCharge(ticket, actor, customer);
+                access.requireProcess(actor, ticket);
                 requireStatus(ticket, UNDER_REVIEW);
                 requireText(command.reason(), "A rejection reason is required");
                 ticket.status = REJECTED;
@@ -186,7 +189,7 @@ class TicketService {
                 ticket.currentAssigneeId = null;
             }
             case ASSIGN -> {
-                requireManagerInCharge(ticket, actor, customer);
+                access.requireProcess(actor, ticket);
                 requireStatus(ticket, IN_PROGRESS);
                 if (command.recipientId() == null || !data.activeManager(command.recipientId())) {
                     throw invalid("Select an active mission manager");
@@ -196,11 +199,11 @@ class TicketService {
                 }
                 ticket.currentAssigneeId = command.recipientId();
             }
-            case PROPOSE_CHANGE -> proposeChange(ticket, actor, customer, command, event, now);
-            case ACCEPT_CHANGE, REQUEST_CHANGES -> respondToChange(ticket, actor, customer, command, event, now);
-            case RESOLVE -> resolve(ticket, actor, customer, command, now);
+            case PROPOSE_CHANGE -> proposeChange(ticket, actor, command, event, now);
+            case ACCEPT_CHANGE, REQUEST_CHANGES -> respondToChange(ticket, actor, command, event, now);
+            case RESOLVE -> resolve(ticket, actor, command, now);
             case CLOSE -> {
-                requireCustomer(ticket, actor, customer);
+                requireCustomer(ticket, actor);
                 requireStatus(ticket, RESOLVED);
                 ticket.status = CLOSED;
                 ticket.closedAt = now;
@@ -208,17 +211,17 @@ class TicketService {
                 ticket.currentAssigneeId = null;
             }
             case REOPEN -> {
-                requireCustomer(ticket, actor, customer);
+                requireCustomer(ticket, actor);
                 requireStatus(ticket, RESOLVED);
                 returnToManager(ticket, RE_OPEN);
             }
             case START_REWORK -> {
-                requireManagerInCharge(ticket, actor, customer);
+                access.requireProcess(actor, ticket);
                 requireStatus(ticket, RE_OPEN);
                 ticket.status = IN_PROGRESS;
                 event.put("nextWorkflow", isMission(ticket) ? "C2" : "S7");
             }
-            case CANCEL -> cancel(ticket, actor, customer, command.reason());
+            case CANCEL -> cancel(ticket, actor, command.reason());
         }
         event.put("fromStatus", before.name()).put("toStatus", ticket.status.name());
         if (command.content() != null) event.put("content", command.content().strip());
@@ -233,7 +236,7 @@ class TicketService {
         switch (command.action()) {
             case SUBMIT, ACCEPT, REJECT, REQUEST_INFORMATION, PROPOSE_CHANGE, RESOLVE, CANCEL ->
                 data.notifyCustomer(ticket, command.action().name(), eventId, now);
-            case REOPEN, ACCEPT_CHANGE, REQUEST_CHANGES, PROVIDE_INFORMATION -> {
+            case ASSIGN, REOPEN, ACCEPT_CHANGE, REQUEST_CHANGES, PROVIDE_INFORMATION -> {
                 if (recipient != null)
                     data.notifyManager(ticket, recipient, command.action().name(), now);
             }
@@ -242,17 +245,16 @@ class TicketService {
         return summary(ticket);
     }
 
-    private void startReview(Ticket ticket, UUID actor, boolean customer) {
-        requireManager(customer);
+    private void startReview(Ticket ticket, UUID actor) {
+        access.requireProcess(actor, ticket);
         requireStatus(ticket, SUBMITTED);
-        if (ticket.assignedManagerId != null && !actor.equals(ticket.assignedManagerId)) throw denied();
         ticket.assignedManagerId = actor;
         ticket.currentAssigneeId = actor;
         ticket.status = UNDER_REVIEW;
     }
 
-    private void accept(Ticket ticket, UUID actor, boolean customer, Instant now) {
-        requireManagerInCharge(ticket, actor, customer);
+    private void accept(Ticket ticket, UUID actor, Instant now) {
+        access.requireProcess(actor, ticket);
         requireStatus(ticket, UNDER_REVIEW);
         if (ticket.acceptedAt != null) throw conflict("This ticket has already been accepted");
         validateSubmission(ticket);
@@ -263,9 +265,8 @@ class TicketService {
         ticket.status = IN_PROGRESS;
     }
 
-    private void proposeChange(
-            Ticket ticket, UUID actor, boolean customer, Command command, ObjectNode event, Instant now) {
-        requireManagerInCharge(ticket, actor, customer);
+    private void proposeChange(Ticket ticket, UUID actor, Command command, ObjectNode event, Instant now) {
+        access.requireProcess(actor, ticket);
         requireStatus(ticket, IN_PROGRESS);
         requireText(command.reason(), "Explain the proposed change");
         TicketRequirementRevision revision;
@@ -282,9 +283,8 @@ class TicketService {
         handOverToCustomer(ticket, NEEDS_INFO);
     }
 
-    private void respondToChange(
-            Ticket ticket, UUID actor, boolean customer, Command command, ObjectNode event, Instant now) {
-        requireCustomer(ticket, actor, customer);
+    private void respondToChange(Ticket ticket, UUID actor, Command command, ObjectNode event, Instant now) {
+        requireCustomer(ticket, actor);
         requireStatus(ticket, NEEDS_INFO);
         TicketRequirementRevision revision = requirements
                 .find(ticket, RequirementRevisionStatus.WAITING_CUSTOMER)
@@ -310,8 +310,8 @@ class TicketService {
         returnToManager(ticket, IN_PROGRESS);
     }
 
-    private void resolve(Ticket ticket, UUID actor, boolean customer, Command command, Instant now) {
-        requireManagerInCharge(ticket, actor, customer);
+    private void resolve(Ticket ticket, UUID actor, Command command, Instant now) {
+        access.requireProcess(actor, ticket);
         requireStatus(ticket, IN_PROGRESS);
         requireText(command.content(), "Enter the result to share with the customer");
         if (command.outcome() == null) throw invalid("A resolution outcome is required");
@@ -323,8 +323,8 @@ class TicketService {
         handOverToCustomer(ticket, RESOLVED);
     }
 
-    private void cancel(Ticket ticket, UUID actor, boolean customer, String reason) {
-        requireManagerInCharge(ticket, actor, customer);
+    private void cancel(Ticket ticket, UUID actor, String reason) {
+        access.requireProcess(actor, ticket);
         requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS);
         requireText(reason, "A cancellation reason is required");
         if (data.hasWorkToReconcile(ticket.id)) {
@@ -350,28 +350,19 @@ class TicketService {
                 .orElseThrow(() -> invalid("Mission requirements are required"));
     }
 
-    Ticket locked(UUID id, UUID actor, boolean customer, long version) {
-        Ticket ticket = tickets.lockById(id).orElseThrow(TicketService::missing);
-        requireVisible(ticket, actor, customer);
+    Ticket locked(UUID id, UUID actor, long version) {
+        Ticket ticket = tickets.lockById(id).orElseThrow(TicketAccessService::notFound);
+        access.requireView(actor, ticket);
         if (ticket.version != version) {
             throw new ApiException(HttpStatus.CONFLICT, "VERSION_CONFLICT", "Reload the ticket before changing it");
         }
         return ticket;
     }
 
-    Ticket visible(UUID id, UUID actor, boolean customer) {
-        Ticket ticket = tickets.findById(id).orElseThrow(TicketService::missing);
-        requireVisible(ticket, actor, customer);
+    Ticket visible(UUID id, UUID actor) {
+        Ticket ticket = tickets.findById(id).orElseThrow(TicketAccessService::notFound);
+        access.requireView(actor, ticket);
         return ticket;
-    }
-
-    private static void requireVisible(Ticket ticket, UUID actor, boolean customer) {
-        boolean allowed = customer
-                ? actor.equals(ticket.customerId)
-                : actor.equals(ticket.assignedManagerId)
-                        || actor.equals(ticket.currentAssigneeId)
-                        || ticket.assignedManagerId == null && ticket.status == SUBMITTED;
-        if (!allowed) throw denied();
     }
 
     private static void handOverToCustomer(Ticket ticket, TicketStatus status) {
@@ -386,22 +377,13 @@ class TicketService {
         ticket.status = status;
     }
 
-    private static void requireCustomer(Ticket ticket, UUID actor, boolean customer) {
-        if (!customer) throw denied();
-        customerInCharge(ticket, actor);
-    }
-
-    private static void customerInCharge(Ticket ticket, UUID actor) {
-        if (!actor.equals(ticket.customerId) || !actor.equals(ticket.currentAssigneeId)) throw denied();
-    }
-
-    private static void requireManagerInCharge(Ticket ticket, UUID actor, boolean customer) {
-        requireManager(customer);
-        if (!actor.equals(ticket.currentAssigneeId)) throw denied();
-    }
-
-    private static void requireManager(boolean customer) {
-        if (customer) throw denied();
+    /** Khách sở hữu phiếu và phiếu đang chờ chính khách xử lý. */
+    private void requireCustomer(Ticket ticket, UUID actor) {
+        access.requireOwner(actor, ticket);
+        if (!actor.equals(ticket.currentAssigneeId)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN, "TICKET_ACCESS_DENIED", "This ticket is not waiting for the customer");
+        }
     }
 
     private static void requireKind(Ticket ticket, Kind kind) {
@@ -469,14 +451,6 @@ class TicketService {
                 ticket.resolutionOutcome,
                 ticket.resolutionReason,
                 ticket.version);
-    }
-
-    private static ApiException denied() {
-        return new ApiException(HttpStatus.FORBIDDEN, "TICKET_ACCESS_DENIED", "This ticket is not assigned to you");
-    }
-
-    private static ApiException missing() {
-        return new ApiException(HttpStatus.NOT_FOUND, "TICKET_NOT_FOUND", "Ticket not found");
     }
 
     private static ApiException conflict(String message) {

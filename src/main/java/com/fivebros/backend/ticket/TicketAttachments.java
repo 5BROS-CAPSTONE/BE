@@ -96,13 +96,13 @@ class TicketAttachments {
 
     @Transactional(readOnly = true)
     public List<Attachment> list(UUID id, UUID actor, boolean customer) {
-        tickets.visible(id, actor, customer);
+        tickets.visible(id, actor);
         return data.attachments(id, customer, null);
     }
 
     @Transactional(readOnly = true)
     public Download download(UUID id, UUID attachment, UUID actor, boolean customer) {
-        tickets.visible(id, actor, customer);
+        tickets.visible(id, actor);
         var item = metadata(id, attachment, customer);
         var resource = new FileSystemResource(path(attachment));
         if (!resource.isReadable()) throw missing();
@@ -133,7 +133,7 @@ class TicketAttachments {
     }
 
     private Ticket forEdit(UUID id, UUID actor, long version) {
-        Ticket ticket = tickets.locked(id, actor, true, version);
+        Ticket ticket = tickets.locked(id, actor, version);
         if (!actor.equals(ticket.currentAssigneeId)
                 || ticket.status != TicketStatus.DRAFT && ticket.status != TicketStatus.NEEDS_INFO) {
             throw new ApiException(
