@@ -5,12 +5,16 @@ import java.util.UUID;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 import org.hibernate.annotations.Immutable;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
+
+import com.fivebros.backend.security.Role;
 
 /** Một dòng nhật ký thao tác. Chỉ thêm, không sửa: entity đánh dấu Immutable và không có API sửa hay xoá. */
 @Entity
@@ -22,6 +26,11 @@ public class AuditEvent {
     private UUID id;
 
     private UUID actorId;
+
+    /** Vai trò của người thao tác tại lúc thao tác. Null khi chưa đăng nhập, hệ thống tự làm, hoặc dòng cũ. */
+    @Enumerated(EnumType.STRING)
+    @Column(columnDefinition = "text")
+    private Role actorRole;
 
     private UUID ticketId;
 
@@ -54,6 +63,8 @@ public class AuditEvent {
 
     AuditEvent(
             UUID actorId,
+            Role actorRole,
+            UUID ticketId,
             String entityType,
             String entityKey,
             String actionCode,
@@ -63,6 +74,8 @@ public class AuditEvent {
             Instant occurredAt) {
         this.id = UUID.randomUUID();
         this.actorId = actorId;
+        this.actorRole = actorRole;
+        this.ticketId = ticketId;
         this.entityType = entityType;
         this.entityKey = entityKey;
         this.actionCode = actionCode;
@@ -78,6 +91,10 @@ public class AuditEvent {
 
     public UUID getActorId() {
         return actorId;
+    }
+
+    public Role getActorRole() {
+        return actorRole;
     }
 
     public UUID getTicketId() {

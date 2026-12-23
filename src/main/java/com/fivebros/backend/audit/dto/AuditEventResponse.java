@@ -19,6 +19,9 @@ public record AuditEventResponse(
         UUID actorId,
         String actorEmail,
         String actorName,
+        /** Vai trò lúc thao tác; null với dòng ghi trước khi có cột này. */
+        Role actorRole,
+        /** Vai trò hiện tại của tài khoản. */
         List<Role> actorRoles,
         UUID ticketId,
         String entityType,
@@ -35,6 +38,7 @@ public record AuditEventResponse(
                 event.getActorId(),
                 actor == null ? null : actor.getEmail(),
                 actor == null ? null : actor.getFullName(),
+                event.getActorRole(),
                 actor == null ? List.of() : actor.getRoles().stream().sorted().toList(),
                 event.getTicketId(),
                 event.getEntityType(),

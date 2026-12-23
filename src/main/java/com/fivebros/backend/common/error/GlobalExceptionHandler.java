@@ -24,13 +24,24 @@ import org.springframework.web.context.request.ServletWebRequest;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import com.fivebros.backend.audit.AuditService;
+
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
+    private final AuditService audit;
+
+    public GlobalExceptionHandler(AuditService audit) {
+        this.audit = audit;
+    }
+
     @ExceptionHandler(ApiException.class)
     ResponseEntity<ProblemDetail> handleApiException(ApiException exception, HttpServletRequest request) {
+        if (exception.status() == HttpStatus.FORBIDDEN) {
+            recordDenied(request, exception.code());
+        }
         return ResponseEntity.status(exception.status())
                 .body(ErrorResponses.problem(
                         exception.status(), exception.code(), exception.getMessage(), request.getRequestURI()));
@@ -43,6 +54,7 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<ProblemDetail> handleAccessDenied(HttpServletRequest request) {
+        recordDenied(request, "ACCESS_DENIED");
         return error(
                 HttpStatus.FORBIDDEN, "ACCESS_DENIED", "You do not have permission to perform this action", request);
     }
@@ -89,6 +101,14 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail problem =
                 ErrorResponses.problem(resolved, "INVALID_REQUEST", resolved.getReasonPhrase(), path(request));
         return new ResponseEntity<>(problem, headers, status);
+    }
+
+    private void recordDenied(HttpServletRequest request, String reason) {
+        try {
+            audit.recordDenied(request.getMethod(), request.getRequestURI(), reason);
+        } catch (RuntimeException failure) {
+            log.error("Could not record denied access to {}", request.getRequestURI(), failure);
+        }
     }
 
     private ResponseEntity<ProblemDetail> error(

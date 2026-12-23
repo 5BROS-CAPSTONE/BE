@@ -49,6 +49,7 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
     @AfterEach
     void cleanUp() {
         if (ticketId != null) {
+            clearAuditEvents();
             db.update("""
                     DELETE FROM public.ticket_attachments WHERE message_id IN
                     (SELECT id FROM public.ticket_messages WHERE ticket_id = ?)
@@ -148,6 +149,24 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 .andExpect(jsonPath(
                         "$[?(@.type == 'RESOLVE')].details.content",
                         org.hamcrest.Matchers.contains("First result", "Final result")));
+        assertThat(audited())
+                .containsExactly(
+                        "CUSTOMER CREATE",
+                        "CUSTOMER UPDATE",
+                        "CUSTOMER UPDATE",
+                        "CUSTOMER SUBMIT",
+                        "MANAGER START_REVIEW",
+                        "MANAGER REQUEST_INFORMATION",
+                        "CUSTOMER PROVIDE_INFORMATION",
+                        "MANAGER START_REVIEW",
+                        "MANAGER ACCEPT",
+                        "MANAGER PROPOSE_CHANGE",
+                        "CUSTOMER ACCEPT_CHANGE",
+                        "MANAGER RESOLVE",
+                        "CUSTOMER REOPEN",
+                        "MANAGER START_REWORK",
+                        "MANAGER RESOLVE",
+                        "CUSTOMER CLOSE");
     }
 
     @Test
@@ -216,6 +235,15 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.revisions[0].status").value("APPLIED"))
                 .andExpect(jsonPath("$.revisions[1].status").value("REJECTED"));
         done(managerToken, v, "CANCEL", "CANCELLED", Map.of("reason", "Customer withdrew before field work"));
+        assertThat(audited()).contains("CUSTOMER UPLOAD_DOCUMENT", "CUSTOMER REMOVE_DOCUMENT", "CUSTOMER COMMENT");
+        assertThat(audited()).last().isEqualTo("MANAGER CANCEL");
+    }
+
+    private java.util.List<String> audited() {
+        return db.queryForList("""
+                SELECT actor_role || ' ' || action_code FROM public.audit_events
+                WHERE ticket_id = ? AND entity_type = 'TICKET' ORDER BY occurred_at
+                """, String.class, ticketId);
     }
 
     @Test

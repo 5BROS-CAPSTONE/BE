@@ -15,6 +15,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fivebros.backend.audit.AuditCodes.Action;
+import com.fivebros.backend.audit.AuditCodes.Entity;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.fleet.BatterySohService;
 import com.fivebros.backend.flight.PreflightBatteryRepository.Installed;
@@ -29,11 +32,14 @@ class PreflightBatteryService {
 
     private final PreflightBatteryRepository data;
     private final BatterySohService sohService;
+    private final AuditService audit;
     private final Clock clock;
 
-    PreflightBatteryService(PreflightBatteryRepository data, BatterySohService sohService, Clock clock) {
+    PreflightBatteryService(
+            PreflightBatteryRepository data, BatterySohService sohService, AuditService audit, Clock clock) {
         this.data = data;
         this.sohService = sohService;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -108,7 +114,17 @@ class PreflightBatteryService {
                         soh.expired() ? "SOH_EXPIRED" : null);
             }
         }
-        return view(plan, installed, check, now);
+        PreflightBattery result = view(plan, installed, check, now);
+        audit.recordForTicket(
+                plan.ticket(),
+                actor,
+                Entity.FLIGHT_RECORD,
+                record,
+                Action.RECORD_PREFLIGHT_SOC,
+                null,
+                Map.of("preflightCheckId", check, "planVersion", plan.version(), "batteries", request.batteries()),
+                null);
+        return result;
     }
 
     private Plan plan(UUID id, UUID actor) {

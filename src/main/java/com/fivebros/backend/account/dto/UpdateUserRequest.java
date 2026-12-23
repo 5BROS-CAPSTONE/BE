@@ -15,7 +15,11 @@ public record UpdateUserRequest(
         @Schema(
                 description =
                         "Bỏ trường này để giữ trạng thái. DISABLED khóa đăng nhập; ACTIVE kích hoạt tài khoản đã được cấp role.")
-        AccountStatus status) {
+        AccountStatus status,
+
+        @Schema(description = "Lý do khóa hoặc mở khóa, ghi vào nhật ký. Bỏ qua khi trạng thái không đổi.")
+        @Size(max = 500)
+        String reason) {
     @Override
     public String toString() {
         return "UpdateUserRequest[status=" + status + ", profile=REDACTED]";

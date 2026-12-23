@@ -2,6 +2,7 @@ package com.fivebros.backend.auth;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
@@ -25,10 +26,14 @@ import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.auth.dto.ChangePasswordRequest;
 import com.fivebros.backend.auth.dto.LoginRequest;
 import com.fivebros.backend.auth.dto.LoginResponse;
+import com.fivebros.backend.auth.dto.PermissionsResponse;
+import com.fivebros.backend.auth.dto.RefreshRequest;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.common.validation.PasswordPolicy;
 import com.fivebros.backend.config.JwtProperties;
 import com.fivebros.backend.security.AccountPrincipal;
+import com.fivebros.backend.security.Permission;
+import com.fivebros.backend.security.Role;
 
 @Service
 public class AuthService {
@@ -38,6 +43,8 @@ public class AuthService {
     private final UserAccountService accounts;
     private final AuthSessionRepository sessions;
     private final JwtTokenService tokens;
+    private final RefreshTokenService refreshTokens;
+    private final LoginThrottle throttle;
     private final JwtProperties properties;
     private final PasswordEncoder passwords;
     private final AuditService audit;
@@ -49,6 +56,8 @@ public class AuthService {
             UserAccountService accounts,
             AuthSessionRepository sessions,
             JwtTokenService tokens,
+            RefreshTokenService refreshTokens,
+            LoginThrottle throttle,
             JwtProperties properties,
             PasswordEncoder passwords,
             AuditService audit,
@@ -58,6 +67,8 @@ public class AuthService {
         this.accounts = accounts;
         this.sessions = sessions;
         this.tokens = tokens;
+        this.refreshTokens = refreshTokens;
+        this.throttle = throttle;
         this.properties = properties;
         this.passwords = passwords;
         this.audit = audit;
@@ -69,7 +80,7 @@ public class AuthService {
         try {
             return authenticate(request);
         } catch (AuthenticationException failure) {
-            recordFailedLogin(request.email(), "BAD_CREDENTIALS");
+            recordFailedLogin(request.email(), LoginThrottle.BAD_CREDENTIALS);
             throw failure;
         } catch (ApiException failure) {
             recordFailedLogin(request.email(), failure.code());
@@ -94,11 +105,14 @@ public class AuthService {
     }
 
     private LoginResponse authenticate(LoginRequest request) {
+        String email = EmailAddress.normalize(request.email());
+        // Khóa dòng tài khoản trước khi đếm, để nhiều request cùng lúc không cùng lọt qua giới hạn.
+        throttle.check(email, users.findByEmailForUpdate(email).map(UserAccount::getId));
         if (request.password().getBytes(StandardCharsets.UTF_8).length > PasswordPolicy.MAX_UTF8_BYTES) {
             throw new BadCredentialsException("Invalid credentials");
         }
-        var authentication = authenticationManager.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(
-                EmailAddress.normalize(request.email()), request.password()));
+        var authentication = authenticationManager.authenticate(
+                UsernamePasswordAuthenticationToken.unauthenticated(email, request.password()));
         AccountPrincipal principal = (AccountPrincipal) authentication.getPrincipal();
         UserAccount user = users.findByIdForUpdate(principal.id())
                 .orElseThrow(() -> new BadCredentialsException("Invalid credentials"));
@@ -110,14 +124,38 @@ public class AuthService {
             throw new ApiException(HttpStatus.FORBIDDEN, "ACCOUNT_DISABLED", "The account is disabled");
         }
         Instant now = clock.instant();
-        AuthSession session = sessions.save(new AuthSession(user, now, now.plus(properties.tokenTtl())));
+        var refreshToken = refreshTokens.issue();
+        AuthSession session = sessions.save(new AuthSession(
+                user, now, now.plus(properties.tokenTtl()), refreshToken.hash(), now.plus(properties.sessionMaxAge())));
         audit.record(user.getId(), Entity.ACCOUNT, user.getId(), Action.LOGIN, null, null, null);
+        return response(session, refreshToken.value(), now);
+    }
+
+    /** Đổi refresh token lấy access token mới trên cùng một phiên. */
+    @Transactional
+    public LoginResponse refresh(RefreshRequest request) {
+        Instant now = clock.instant();
+        AuthSession session = sessions.findByRefreshTokenHashForUpdate(refreshTokens.hash(request.refreshToken()))
+                .filter(found -> found.isRefreshableAt(now) && found.getUser().isActive())
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.UNAUTHORIZED, "REFRESH_TOKEN_INVALID", "The session has ended; sign in again"));
+        var refreshToken = refreshTokens.issue();
+        Instant expiresAt = now.plus(properties.tokenTtl());
+        session.renew(
+                expiresAt.isBefore(session.getRefreshExpiresAt()) ? expiresAt : session.getRefreshExpiresAt(),
+                refreshToken.hash());
+        return response(session, refreshToken.value(), now);
+    }
+
+    private LoginResponse response(AuthSession session, String refreshToken, Instant now) {
         return new LoginResponse(
-                tokens.issue(session),
+                tokens.issue(session, now),
                 "Bearer",
-                properties.tokenTtl().toSeconds(),
+                Duration.between(now, session.getExpiresAt()).toSeconds(),
                 session.getExpiresAt(),
-                accounts.describe(user));
+                refreshToken,
+                session.getRefreshExpiresAt(),
+                accounts.describe(session.getUser()));
     }
 
     @Transactional
@@ -142,6 +180,19 @@ public class AuthService {
         user.changePassword(passwords.encode(request.newPassword()), now);
         sessions.revokeAllForUser(userId, now);
         audit.record(userId, Entity.ACCOUNT, userId, Action.CHANGE_PASSWORD, null, null, null);
+    }
+
+    /** Đọc role từ database chứ không từ JWT, để đổi role có hiệu lực ngay ở lần gọi sau. */
+    @Transactional(readOnly = true)
+    public PermissionsResponse permissions(UUID userId) {
+        UserAccount user = users.findById(userId)
+                .orElseThrow(() ->
+                        new ApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Authentication is required"));
+        // Mỗi tài khoản đúng một role.
+        Role role = user.getRoles().iterator().next();
+        return new PermissionsResponse(
+                role,
+                role.permissions().stream().map(Permission::authority).sorted().toList());
     }
 
     @Transactional

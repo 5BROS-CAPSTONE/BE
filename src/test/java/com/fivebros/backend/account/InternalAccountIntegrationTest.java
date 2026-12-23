@@ -171,6 +171,23 @@ class InternalAccountIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
+    void administratorsCannotLockThemselvesEvenWhenAnotherAdministratorIsActive() throws Exception {
+        users.saveAndFlush(new UserAccount(
+                "second-admin@example.test",
+                "Second Admin",
+                admin.getPasswordHash(),
+                Set.of(Role.ADMIN),
+                clock.instant()));
+        String token = login(admin);
+
+        updateStatus(token, admin, "DISABLED")
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SELF_LOCK_NOT_ALLOWED"));
+        mvc.perform(get("/api/v1/auth/me").header("Authorization", bearer(token)))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void disabledAdministratorsDoNotAllowDisablingOrDemotingTheLastActiveAdministrator() throws Exception {
         UserAccount disabledAdmin = new UserAccount(
                 "disabled-admin@example.test",

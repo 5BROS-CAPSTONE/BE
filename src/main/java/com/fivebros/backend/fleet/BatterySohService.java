@@ -22,6 +22,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fivebros.backend.audit.AuditCodes.Action;
+import com.fivebros.backend.audit.AuditCodes.Entity;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.fleet.dto.BatteryDtos.RecordSoh;
 import com.fivebros.backend.fleet.dto.BatteryDtos.SohImportError;
@@ -41,6 +44,7 @@ public class BatterySohService {
     private final BatteryRecords records;
     private final DroneRepository drones;
     private final FleetPlanImpact impact;
+    private final AuditService audit;
     private final Clock clock;
 
     BatterySohService(
@@ -48,11 +52,13 @@ public class BatterySohService {
             BatteryRecords records,
             DroneRepository drones,
             FleetPlanImpact impact,
+            AuditService audit,
             Clock clock) {
         this.batteries = batteries;
         this.records = records;
         this.drones = drones;
         this.impact = impact;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -85,7 +91,9 @@ public class BatterySohService {
                 id, request.percent(), startOfDay(request.measuredOn()), actor, now, "MANUAL", null, null);
         boolean changed = changed(before, records.latestSoh(id, now).orElseThrow());
         if (changed && battery.droneId() != null) invalidate(battery.droneId(), actor, now);
-        return new SohUpdate(saved, changed);
+        SohUpdate result = new SohUpdate(saved, changed);
+        audit.record(actor, Entity.BATTERY, id, Action.RECORD_SOH, before, result, null);
+        return result;
     }
 
     @Transactional
@@ -154,7 +162,9 @@ public class BatterySohService {
             }
         });
         affectedDrones.forEach(drone -> invalidate(drone, actor, now));
-        return new SohImportResult(batch, measurements.size(), measurements.size(), List.of());
+        SohImportResult result = new SohImportResult(batch, measurements.size(), measurements.size(), List.of());
+        audit.record(actor, Entity.BATTERY_IMPORT, batch, Action.IMPORT_SOH, null, result, null);
+        return result;
     }
 
     private Map<UUID, LockedBattery> lockForReadings(Collection<UUID> ids) {

@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import jakarta.persistence.EntityManager;
@@ -15,6 +16,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fivebros.backend.audit.AuditCodes.Action;
+import com.fivebros.backend.audit.AuditCodes.Entity;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.PageResponse;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.fleet.dto.FleetLifecycleDtos.*;
@@ -29,6 +33,7 @@ class FleetLifecycleService {
     private final FleetLifecycleRepository records;
     private final FleetPlanImpact impact;
     private final EntityManager entities;
+    private final AuditService audit;
     private final Clock clock;
 
     FleetLifecycleService(
@@ -37,12 +42,14 @@ class FleetLifecycleService {
             FleetLifecycleRepository records,
             FleetPlanImpact impact,
             EntityManager entities,
+            AuditService audit,
             Clock clock) {
         this.drones = drones;
         this.maintenance = maintenance;
         this.records = records;
         this.impact = impact;
         this.entities = entities;
+        this.audit = audit;
         this.clock = clock;
     }
 
@@ -145,7 +152,9 @@ class FleetLifecycleService {
             transition(drone, DroneStatus.UNAVAILABLE, "MAINTENANCE", null, actor, now, period.id);
             impact.invalidate(id, false, true, "MAINTENANCE_STARTED", actor, now);
         }
-        return maintenanceResponse(period);
+        MaintenanceResponse after = maintenanceResponse(period);
+        audit.record(actor, Entity.DRONE, id, Action.MAINTENANCE_START, null, after, null);
+        return after;
     }
 
     @Transactional
@@ -167,6 +176,7 @@ class FleetLifecycleService {
             throw new ApiException(
                     HttpStatus.BAD_REQUEST, "CLOSE_REASON_REQUIRED", "Enter a reason for incomplete maintenance");
         }
+        MaintenanceResponse before = maintenanceResponse(period);
         List<InstalledBattery> batteries = records.installedBatteries(id);
         Instant now = clock.instant();
         period.status = completed ? DroneMaintenancePeriod.Status.COMPLETED : DroneMaintenancePeriod.Status.INCOMPLETE;
@@ -190,7 +200,9 @@ class FleetLifecycleService {
                     now,
                     period.id);
         }
-        return maintenanceResponse(period);
+        MaintenanceResponse after = maintenanceResponse(period);
+        audit.record(actor, Entity.DRONE, id, Action.MAINTENANCE_CLOSE, before, after, reason);
+        return after;
     }
 
     private DroneResponse response(Drone drone) {
@@ -212,6 +224,14 @@ class FleetLifecycleService {
         drone.unavailableReasonDetail = next == DroneStatus.UNAVAILABLE ? reason : null;
         drone.touch(actor, now);
         records.recordStatus(drone.id, previous.name(), next, code, reason, actor, now, maintenance);
+        audit.record(
+                actor,
+                Entity.DRONE,
+                drone.id,
+                Action.DRONE_STATUS_CHANGE,
+                Map.of("status", previous),
+                Map.of("status", next, "reasonCode", code),
+                reason);
     }
 
     private MaintenanceResponse maintenanceResponse(DroneMaintenancePeriod period) {

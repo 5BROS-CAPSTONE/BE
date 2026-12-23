@@ -1,6 +1,7 @@
 package com.fivebros.backend.audit;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -31,6 +33,9 @@ class AuditIntegrationTest extends ApiIntegrationTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    AuditService audit;
 
     @AfterEach
     void cleanFarms() {
@@ -58,8 +63,15 @@ class AuditIntegrationTest extends ApiIntegrationTest {
                 .getResponse()
                 .getContentAsString());
         String id = created.get("id").asString();
-        Map<String, Object> lock =
-                Map.of("email", "tech@example.test", "fullName", "Kỹ thuật viên", "status", "DISABLED");
+        Map<String, Object> lock = Map.of(
+                "email",
+                "tech@example.test",
+                "fullName",
+                "Kỹ thuật viên",
+                "status",
+                "DISABLED",
+                "reason",
+                " Nghỉ việc ");
         send(put("/api/v1/users/" + id), token, lock).andExpect(status().isOk());
         Map<String, Object> unlock =
                 Map.of("email", "tech@example.test", "fullName", "Kỹ thuật viên", "status", "ACTIVE");
@@ -84,6 +96,8 @@ class AuditIntegrationTest extends ApiIntegrationTest {
         assertThat(lockEvent.get("entityKey").asString()).isEqualTo(id);
         assertThat(lockEvent.get("before").get("status").asString()).isEqualTo("ACTIVE");
         assertThat(lockEvent.get("after").get("status").asString()).isEqualTo("DISABLED");
+        assertThat(lockEvent.get("reason").asString()).isEqualTo("Nghỉ việc");
+        assertThat(page.get("items").get(2).get("reason").isNull()).isTrue();
         JsonNode roles = page.get("items").get(1);
         assertThat(roles.get("before").get("roles").get(0).asString()).isEqualTo("TECHNICIAN");
         assertThat(roles.get("after").get("roles").get(0).asString()).isEqualTo("EXPERT");
@@ -220,12 +234,50 @@ class AuditIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
-    void onlyAdministratorsReadTheLogAndBadFiltersAreRejected() throws Exception {
-        mvc.perform(get("/api/v1/audit-events")).andExpect(status().isUnauthorized());
-        list(login(operator), "").andExpect(status().isForbidden());
+    void managersReadBusinessEventsButNeverAccountEvents() throws Exception {
         UserAccount manager = users.saveAndFlush(new UserAccount(
                 "manager@example.test", "Manager", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
-        list(login(manager), "").andExpect(status().isForbidden());
+        String token = login(manager);
+        send(post("/api/v1/farms"), token, Map.of("name", "Trang trại A")).andExpect(status().isCreated());
+        failedLogin(operator.getEmail(), "Wrong-Password-123");
+
+        assertThat(actions(events(token, ""))).containsExactly("CREATE");
+        assertThat(actions(events(token, "entityType=USER_ACCOUNT"))).isEmpty();
+        assertThat(actions(events(token, "involving=" + operator.getId()))).isEmpty();
+        assertThat(actions(events(token, "actorId=" + manager.getId()))).containsExactly("CREATE");
+        assertThat(actions(events(login(admin), "entityType=USER_ACCOUNT"))).contains("LOGIN_FAILED", "LOGIN");
+    }
+
+    @Test
+    void eventsOfATicketAreFoundByTicketEvenWhenTheyHappenOnItsRecords() throws Exception {
+        UUID ticket = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO public.tickets (id, code, title, created_by, status, created_at, updated_at, ticket_type, source)
+                VALUES (?, 'T-AUDIT', 'Audit ticket', ?, 'IN_PROGRESS', now(), now(), 'MISSION_REQUEST', 'INTERNAL')
+                """, ticket, admin.getId());
+        try {
+            audit.recordForTicket(
+                    ticket, admin.getId(), "TICKET", ticket, "ASSIGN", null, Map.of("manager", "B"), "Bàn giao");
+            audit.recordForTicket(
+                    ticket, admin.getId(), "FLIGHT_RECORD", UUID.randomUUID(), "UPDATE", null, null, null);
+            audit.record(admin.getId(), "DRONE", UUID.randomUUID(), "UPDATE", null, null, null);
+
+            JsonNode found = events(login(admin), "ticketId=" + ticket);
+            assertThat(actions(found)).containsExactlyInAnyOrder("ASSIGN", "UPDATE");
+            assertThat(found.get("items").get(0).get("ticketId").asString()).isEqualTo(ticket.toString());
+        } finally {
+            clearAuditEvents();
+            jdbc.update("DELETE FROM public.tickets WHERE id = ?", ticket);
+        }
+    }
+
+    @Test
+    void rolesWithoutAuditPermissionsAreRejectedAndSoAreBadFilters() throws Exception {
+        mvc.perform(get("/api/v1/audit-events")).andExpect(status().isUnauthorized());
+        list(login(operator), "").andExpect(status().isForbidden());
+        UserAccount expert = users.saveAndFlush(new UserAccount(
+                "expert@example.test", "Expert", admin.getPasswordHash(), Set.of(Role.EXPERT), clock.instant()));
+        list(login(expert), "").andExpect(status().isForbidden());
 
         String token = login(admin);
         list(token, "size=101").andExpect(status().isBadRequest());
@@ -233,6 +285,53 @@ class AuditIntegrationTest extends ApiIntegrationTest {
         list(token, "actorId=not-a-uuid").andExpect(status().isBadRequest());
         list(token, "from=hom-qua").andExpect(status().isBadRequest());
         list(token, "from=2026-12-12T00:00:00Z&to=2026-12-01T00:00:00Z").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void theRoleAtTheTimeIsKeptAfterTheRoleChangesAndCanBeFiltered() throws Exception {
+        UserAccount person = users.saveAndFlush(new UserAccount(
+                "person@example.test", "Person", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
+        send(post("/api/v1/farms"), login(person), Map.of("name", "Trang trại A"))
+                .andExpect(status().isCreated());
+        String token = login(admin);
+        send(put("/api/v1/users/" + person.getId() + "/roles"), token, Map.of("roles", List.of("TECHNICIAN")))
+                .andExpect(status().isOk());
+
+        JsonNode asManager = events(token, "actorRole=MANAGER");
+        assertThat(actions(asManager)).containsExactly("CREATE", "LOGIN");
+        assertThat(asManager.get("items").get(0).get("actorRole").asString()).isEqualTo("MANAGER");
+        assertThat(asManager.get("items").get(0).get("actorRoles").get(0).asString())
+                .isEqualTo("TECHNICIAN");
+        assertThat(actions(events(token, "actorRole=TECHNICIAN"))).isEmpty();
+        list(token, "actorRole=GUEST").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void deniedRequestsAreLoggedForAdminsOnly() throws Exception {
+        String operatorToken = login(operator);
+        send(post("/api/v1/farms"), operatorToken, Map.of("name", "Không được phép"))
+                .andExpect(status().isForbidden());
+
+        JsonNode denied = events(login(admin), "actionCode=ACCESS_DENIED");
+        assertThat(actions(denied)).containsExactly("ACCESS_DENIED");
+        JsonNode event = denied.get("items").get(0);
+        assertThat(event.get("actorEmail").asString()).isEqualTo(operator.getEmail());
+        assertThat(event.get("actorRole").asString()).isEqualTo("OPERATOR");
+        assertThat(event.get("entityKey").asString()).isEqualTo("POST /api/v1/farms");
+
+        UserAccount manager = users.saveAndFlush(new UserAccount(
+                "manager@example.test", "Manager", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
+        assertThat(actions(events(login(manager), "actionCode=ACCESS_DENIED"))).isEmpty();
+    }
+
+    @Test
+    void theDatabaseRejectsChangingOrDeletingEvents() throws Exception {
+        login(operator);
+        assertThatThrownBy(() -> jdbc.update("UPDATE public.audit_events SET reason = 'sửa'"))
+                .hasStackTraceContaining("append-only");
+        assertThatThrownBy(() -> jdbc.update("DELETE FROM public.audit_events")).hasStackTraceContaining("append-only");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM public.audit_events", Integer.class))
+                .isEqualTo(1);
     }
 
     private void failedLogin(String email, String password) throws Exception {
@@ -250,6 +349,14 @@ class AuditIntegrationTest extends ApiIntegrationTest {
 
     private ResultActions list(String token, String query) throws Exception {
         return mvc.perform(get("/api/v1/audit-events?" + query).header("Authorization", bearer(token)));
+    }
+
+    private JsonNode events(String token, String query) throws Exception {
+        return read(list(token, query)
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
     }
 
     private static List<String> actions(JsonNode page) {

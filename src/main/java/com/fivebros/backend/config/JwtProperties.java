@@ -11,15 +11,22 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("app.auth")
 public record JwtProperties(
-        @NotBlank String issuer, String jwtSecret, @NotNull Duration tokenTtl) {
+        @NotBlank String issuer,
+        String jwtSecret,
+        @NotNull Duration tokenTtl,
+        @NotNull Duration sessionMaxAge) {
     public JwtProperties {
         if (tokenTtl != null && (tokenTtl.isZero() || tokenTtl.isNegative())) {
             throw new IllegalArgumentException("Token TTL must be positive");
+        }
+        if (tokenTtl != null && sessionMaxAge != null && sessionMaxAge.compareTo(tokenTtl) < 0) {
+            throw new IllegalArgumentException("Session max age must not be shorter than the token TTL");
         }
     }
 
     @Override
     public String toString() {
-        return "JwtProperties[issuer=" + issuer + ", tokenTtl=" + tokenTtl + ", secret=REDACTED]";
+        return "JwtProperties[issuer=" + issuer + ", tokenTtl=" + tokenTtl + ", sessionMaxAge=" + sessionMaxAge
+                + ", secret=REDACTED]";
     }
 }

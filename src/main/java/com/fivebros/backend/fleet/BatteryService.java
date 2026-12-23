@@ -172,7 +172,16 @@ class BatteryService {
         incomingBatteries.stream().sorted().forEach(id -> requireAssignable(id, droneProfile));
         Instant now = clock.instant();
         assignments.forEach(a -> records.install(droneId, a.batteryId(), a.slot(), actor, now, null));
-        return batterySet(drone);
+        BatterySet after = batterySet(drone);
+        audit.record(
+                actor,
+                AuditCodes.Entity.DRONE,
+                droneId,
+                AuditCodes.Action.BATTERY_INSTALL,
+                new BatterySet(droneId, required, installed),
+                after,
+                null);
+        return after;
     }
 
     @Transactional
@@ -184,12 +193,15 @@ class BatteryService {
         }
         Installation previous = installationOnDrone(droneId, existingBatteryId);
         requireAssignable(request.batteryId(), Hibernate.unproxy(drone.uavProfile, UavProfile.class).id);
+        BatterySet before = batterySet(drone);
         String reason = UavProfile.clean(request.reason());
         Instant now = clock.instant();
         records.detach(previous.id(), actor, now, reason);
         records.install(droneId, request.batteryId(), previous.slot(), actor, now, reason);
         planImpact.invalidate(droneId, false, false, "BATTERY_REPLACED", actor, now);
-        return batterySet(drone);
+        BatterySet after = batterySet(drone);
+        audit.record(actor, AuditCodes.Entity.DRONE, droneId, AuditCodes.Action.BATTERY_REPLACE, before, after, reason);
+        return after;
     }
 
     @Transactional
@@ -197,8 +209,13 @@ class BatteryService {
         Drone drone = lockedDrone(droneId);
         requireUnavailable(drone);
         Installation installation = installationOnDrone(droneId, batteryId);
-        records.detach(installation.id(), actor, clock.instant(), UavProfile.clean(reason));
-        return batterySet(drone);
+        BatterySet before = batterySet(drone);
+        String cleanReason = UavProfile.clean(reason);
+        records.detach(installation.id(), actor, clock.instant(), cleanReason);
+        BatterySet after = batterySet(drone);
+        audit.record(
+                actor, AuditCodes.Entity.DRONE, droneId, AuditCodes.Action.BATTERY_DETACH, before, after, cleanReason);
+        return after;
     }
 
     private BatterySet batterySet(Drone drone) {
