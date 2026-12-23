@@ -1,0 +1,27 @@
+package com.fivebros.backend.mission;
+
+import com.fasterxml.jackson.annotation.JsonValue;
+
+/**
+ * Thông tin khách phải khai thêm trong parameters của phiếu. Cánh đồng, mục tiêu và ngày mong muốn không có ở đây
+ * vì là cột riêng của phiếu và luôn bắt buộc; đưa vào required_field_schema thì khách không gửi được phiếu.
+ */
+public enum RequiredField {
+    TARGET_AREA("targetArea"),
+    CROP_TYPE("cropType"),
+    CROP_STAGE("cropStage"),
+    TIME_WINDOW("timeWindow"),
+    MATERIAL("material"),
+    NOTE("note");
+
+    private final String key;
+
+    RequiredField(String key) {
+        this.key = key;
+    }
+
+    @JsonValue
+    public String key() {
+        return key;
+    }
+}

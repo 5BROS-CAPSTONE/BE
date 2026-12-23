@@ -20,6 +20,8 @@ public final class AuditCodes {
         public static final String UAV_PROFILE = "UAV_PROFILE";
         public static final String DRONE = "DRONE";
         public static final String TICKET = "TICKET";
+        public static final String MISSION_TYPE = "MISSION_TYPE";
+        public static final String OPERATING_CONFIG = "OPERATING_CONFIG";
         public static final String SYSTEM_SETTING = "SYSTEM_SETTING";
         /** Một API bị gọi mà không có quyền; entityKey là phương thức và đường dẫn. */
         public static final String API = "API";
@@ -28,7 +30,8 @@ public final class AuditCodes {
          * Loại đối tượng người có quyền audit:read-operations được xem. Liệt kê loại được phép chứ không liệt kê
          * loại cấm, nên loại mới chỉ hiện với Manager khi được thêm vào đây.
          */
-        public static final Set<String> OPERATIONS = Set.of(FARM, FIELD, UAV_PROFILE, DRONE, TICKET);
+        public static final Set<String> OPERATIONS =
+                Set.of(FARM, FIELD, UAV_PROFILE, DRONE, TICKET, MISSION_TYPE, OPERATING_CONFIG);
     }
 
     public static final class Action {
@@ -42,6 +45,8 @@ public final class AuditCodes {
         public static final String ACCESS_DENIED = "ACCESS_DENIED";
         public static final String CREATE = "CREATE";
         public static final String UPDATE = "UPDATE";
+        public static final String DEACTIVATE = "DEACTIVATE";
+        public static final String REACTIVATE = "REACTIVATE";
         public static final String LOCK = "LOCK";
         public static final String UNLOCK = "UNLOCK";
         public static final String ASSIGN_ROLES = "ASSIGN_ROLES";

@@ -1,9 +1,13 @@
 package com.fivebros.backend.security;
 
+import java.util.EnumSet;
 import java.util.Set;
 
 public enum Role {
-    ADMIN("System Administrator", Set.of(Permission.values())),
+    ADMIN(
+            "System Administrator",
+            EnumSet.complementOf(
+                    EnumSet.of(Permission.MISSION_TYPE_UPDATE_CAPABILITIES, Permission.OPERATING_CONFIG_UPDATE))),
     MANAGER(
             "Mission Manager",
             Set.of(
@@ -12,18 +16,28 @@ public enum Role {
                     Permission.AREA_UPDATE,
                     Permission.UAV_PROFILE_READ,
                     Permission.DRONE_READ,
+                    Permission.MISSION_TYPE_READ,
+                    Permission.OPERATING_CONFIG_READ,
                     Permission.AUDIT_READ_OPERATIONS)),
     EXPERT(
             "Domain & Safety Expert",
-            Set.of(Permission.UAV_PROFILE_READ, Permission.UAV_PROFILE_CREATE, Permission.UAV_PROFILE_UPDATE)),
-    OPERATOR("Drone Operator / Pilot", Set.of()),
+            Set.of(
+                    Permission.UAV_PROFILE_READ,
+                    Permission.UAV_PROFILE_CREATE,
+                    Permission.UAV_PROFILE_UPDATE,
+                    Permission.MISSION_TYPE_READ,
+                    Permission.MISSION_TYPE_UPDATE_CAPABILITIES,
+                    Permission.OPERATING_CONFIG_READ,
+                    Permission.OPERATING_CONFIG_UPDATE)),
+    OPERATOR("Drone Operator / Pilot", Set.of(Permission.OPERATING_CONFIG_READ)),
     TECHNICIAN(
             "Maintenance Technician",
             Set.of(
                     Permission.UAV_PROFILE_READ,
                     Permission.DRONE_READ,
                     Permission.DRONE_CREATE,
-                    Permission.DRONE_UPDATE)),
+                    Permission.DRONE_UPDATE,
+                    Permission.OPERATING_CONFIG_READ)),
     /**
      * Khách hàng của dịch vụ phun. Không có permission nội bộ nào: chỉ xem và sửa dữ liệu của chính mình
      * (hồ sơ, trang trại được gán, phiếu yêu cầu), kiểm tra theo quyền sở hữu ở từng API chứ không theo

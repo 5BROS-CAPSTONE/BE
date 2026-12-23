@@ -18,6 +18,14 @@ public enum Permission {
     AUDIT_READ("audit:read"),
     /** Xem nhật ký nghiệp vụ: không gồm đăng nhập, tài khoản và hồ sơ khách hàng. */
     AUDIT_READ_OPERATIONS("audit:read-operations"),
+    MISSION_TYPE_READ("mission-type:read"),
+    MISSION_TYPE_CREATE("mission-type:create"),
+    MISSION_TYPE_UPDATE("mission-type:update"),
+    /** Năng lực drone cần có (CFG-02). Chỉ EXPERT có, kể cả ADMIN cũng chỉ xem. */
+    MISSION_TYPE_UPDATE_CAPABILITIES("mission-type:update-capabilities"),
+    OPERATING_CONFIG_READ("operating-config:read"),
+    /** Con số an toàn bay (CFG-03). Chỉ EXPERT có, kể cả ADMIN cũng chỉ xem. */
+    OPERATING_CONFIG_UPDATE("operating-config:update"),
     /** Cấu hình của phần mềm (CFG-04). Chỉ ADMIN có, qua Permission.values(). */
     SYSTEM_SETTING_READ("system-setting:read"),
     SYSTEM_SETTING_UPDATE("system-setting:update");
