@@ -26,7 +26,7 @@ import com.fivebros.backend.planning.FleetPlanImpact.AssessmentImpact;
 @RequestMapping("/api/v1/drones")
 @Tag(
         name = "Fleet - Drones",
-        description = "FLT-02/03. Physical drone inventory; TECHNICIAN/ADMIN write, MANAGER also reads.")
+        description = "FLT-02/03. Physical drone inventory; TECHNICIAN writes, MANAGER/ADMIN read.")
 public class DroneController {
     private final FleetService fleet;
     private final FleetLifecycleService lifecycle;

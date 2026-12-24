@@ -19,6 +19,9 @@ public final class AuditCodes {
         public static final String FIELD = "FIELD";
         public static final String UAV_PROFILE = "UAV_PROFILE";
         public static final String DRONE = "DRONE";
+        public static final String BATTERY = "BATTERY";
+        public static final String BATTERY_IMPORT = "BATTERY_IMPORT";
+        public static final String FLIGHT_RECORD = "FLIGHT_RECORD";
         public static final String TICKET = "TICKET";
         public static final String MISSION_TYPE = "MISSION_TYPE";
         public static final String OPERATING_CONFIG = "OPERATING_CONFIG";
@@ -30,12 +33,17 @@ public final class AuditCodes {
          * Loại đối tượng người có quyền audit:read-operations được xem. Liệt kê loại được phép chứ không liệt kê
          * loại cấm, nên loại mới chỉ hiện với Manager khi được thêm vào đây.
          */
-        public static final Set<String> OPERATIONS =
-                Set.of(FARM, FIELD, UAV_PROFILE, DRONE, TICKET, MISSION_TYPE, OPERATING_CONFIG);
-
-        public static final String BATTERY = "BATTERY";
-        public static final String BATTERY_IMPORT = "BATTERY_IMPORT";
-        public static final String FLIGHT_RECORD = "FLIGHT_RECORD";
+        public static final Set<String> OPERATIONS = Set.of(
+                FARM,
+                FIELD,
+                UAV_PROFILE,
+                DRONE,
+                BATTERY,
+                BATTERY_IMPORT,
+                FLIGHT_RECORD,
+                TICKET,
+                MISSION_TYPE,
+                OPERATING_CONFIG);
     }
 
     public static final class Action {

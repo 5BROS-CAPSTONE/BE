@@ -15,6 +15,9 @@ public enum Permission {
     DRONE_READ("drone:read"),
     DRONE_CREATE("drone:create"),
     DRONE_UPDATE("drone:update"),
+    BATTERY_READ("battery:read"),
+    BATTERY_CREATE("battery:create"),
+    BATTERY_UPDATE("battery:update"),
     /** Xem nhật ký thao tác toàn hệ thống (AUTH-05). Chỉ ADMIN có, qua Permission.values(). */
     AUDIT_READ("audit:read"),
     /** Xem nhật ký nghiệp vụ: không gồm đăng nhập, tài khoản và hồ sơ khách hàng. */

@@ -9,6 +9,7 @@ import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -18,6 +19,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.fivebros.backend.account.UserAccount;
+import com.fivebros.backend.security.Role;
 import com.fivebros.backend.support.ApiIntegrationTest;
 
 class FleetPlanImpactIntegrationTest extends ApiIntegrationTest {
@@ -64,12 +67,18 @@ class FleetPlanImpactIntegrationTest extends ApiIntegrationTest {
         var fixture = plannedFlight(profile.id(), drone.id());
         String profilePath = "/api/v1/uav-profiles/" + profile.id();
         String token = bearer(login(admin));
-        mvc.perform(get(profilePath + "/assessment-impact").header("Authorization", token))
+        String technician = bearer(login(users.saveAndFlush(new UserAccount(
+                "technician@impact.test",
+                "Technician",
+                admin.getPasswordHash(),
+                Set.of(Role.TECHNICIAN),
+                clock.instant()))));
+        mvc.perform(get(profilePath + "/assessment-impact").header("Authorization", technician))
                 .andExpect(status().isOk())
                 .andExpect(
                         jsonPath("$[0].assessmentId").value(fixture.assessment().toString()));
         mvc.perform(put(profilePath)
-                        .header("Authorization", token)
+                        .header("Authorization", technician)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(profile(specs, 0L))))
                 .andExpect(status().isOk())
@@ -85,7 +94,7 @@ class FleetPlanImpactIntegrationTest extends ApiIntegrationTest {
                 """, Integer.class, fixture.record())).isEqualTo(1);
 
         mvc.perform(post("/api/v1/drones/" + drone.id() + "/retire")
-                        .header("Authorization", token)
+                        .header("Authorization", technician)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("version", 0))))
                 .andExpect(status().isOk())

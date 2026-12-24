@@ -24,8 +24,9 @@ import com.fivebros.backend.fleet.dto.BatteryDtos.*;
 @Validated
 @RestController
 @RequestMapping("/api/v1")
-@PreAuthorize("hasAnyRole('TECHNICIAN', 'ADMIN')")
-@Tag(name = "Fleet - Batteries", description = "Battery inventory, installations and SoH")
+@Tag(
+        name = "Fleet - Batteries",
+        description = "Battery inventory, installations and SoH; TECHNICIAN writes, ADMIN reads.")
 public class BatteryController {
     private final BatteryService batteries;
     private final BatterySohService soh;
@@ -36,6 +37,7 @@ public class BatteryController {
     }
 
     @GetMapping("/batteries")
+    @PreAuthorize("hasAuthority('battery:read')")
     public PageResponse<BatterySummary> list(
             @RequestParam(defaultValue = "") @Size(max = 100) String search,
             @RequestParam(required = false) Status status,
@@ -46,22 +48,26 @@ public class BatteryController {
     }
 
     @GetMapping("/batteries/{id}")
+    @PreAuthorize("hasAuthority('battery:read')")
     public BatteryDetails get(@PathVariable UUID id) {
         return batteries.get(id);
     }
 
     @GetMapping("/batteries/{id}/soh-history")
+    @PreAuthorize("hasAuthority('battery:read')")
     public List<SohReading> sohHistory(@PathVariable UUID id) {
         return soh.history(id);
     }
 
     @PostMapping("/batteries/{id}/soh")
+    @PreAuthorize("hasAuthority('battery:update')")
     public ResponseEntity<SohUpdate> recordSoh(
             @PathVariable UUID id, @Valid @RequestBody RecordSoh request, @AuthenticationPrincipal Jwt jwt) {
         return ResponseEntity.status(201).body(soh.record(UUID.fromString(jwt.getSubject()), id, request));
     }
 
     @PostMapping(path = "/batteries/soh/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('battery:update')")
     public ResponseEntity<SohImportResult> importSoh(
             @RequestPart("file") MultipartFile file, @AuthenticationPrincipal Jwt jwt) {
         var result = soh.importReadings(UUID.fromString(jwt.getSubject()), BatterySohImportFile.parse(file));
@@ -69,6 +75,7 @@ public class BatteryController {
     }
 
     @GetMapping(value = "/batteries/soh/template", produces = "text/csv")
+    @PreAuthorize("hasAuthority('battery:read')")
     public ResponseEntity<String> sohTemplate() {
         return ResponseEntity.ok()
                 .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=soh-template.csv")
@@ -76,6 +83,7 @@ public class BatteryController {
     }
 
     @PostMapping("/batteries")
+    @PreAuthorize("hasAuthority('battery:create')")
     public ResponseEntity<BatterySummary> create(
             @Valid @RequestBody CreateBattery request, @AuthenticationPrincipal Jwt jwt) {
         BatterySummary battery = batteries.create(UUID.fromString(jwt.getSubject()), request);
@@ -84,29 +92,34 @@ public class BatteryController {
     }
 
     @PutMapping("/batteries/{id}")
+    @PreAuthorize("hasAuthority('battery:update')")
     public BatterySummary update(
             @PathVariable UUID id, @Valid @RequestBody UpdateBattery request, @AuthenticationPrincipal Jwt jwt) {
         return batteries.update(UUID.fromString(jwt.getSubject()), id, request);
     }
 
     @PostMapping("/batteries/{id}/retire")
+    @PreAuthorize("hasAuthority('battery:update')")
     public BatterySummary retire(
             @PathVariable UUID id, @Valid @RequestBody RetireBattery request, @AuthenticationPrincipal Jwt jwt) {
         return batteries.retire(UUID.fromString(jwt.getSubject()), id, request);
     }
 
     @GetMapping("/drones/{id}/batteries")
+    @PreAuthorize("hasAuthority('battery:read')")
     public BatterySet batterySet(@PathVariable UUID id) {
         return batteries.getBatterySet(id);
     }
 
     @PostMapping("/drones/{id}/batteries")
+    @PreAuthorize("hasAuthority('battery:update')")
     public BatterySet install(
             @PathVariable UUID id, @Valid @RequestBody InstallBatteries request, @AuthenticationPrincipal Jwt jwt) {
         return batteries.install(UUID.fromString(jwt.getSubject()), id, request);
     }
 
     @PutMapping("/drones/{id}/batteries/{batteryId}")
+    @PreAuthorize("hasAuthority('battery:update')")
     public BatterySet replace(
             @PathVariable UUID id,
             @PathVariable UUID batteryId,
@@ -116,6 +129,7 @@ public class BatteryController {
     }
 
     @DeleteMapping("/drones/{id}/batteries/{batteryId}")
+    @PreAuthorize("hasAuthority('battery:update')")
     public BatterySet detach(
             @PathVariable UUID id,
             @PathVariable UUID batteryId,

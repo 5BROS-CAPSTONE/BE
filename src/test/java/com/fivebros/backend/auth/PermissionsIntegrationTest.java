@@ -36,10 +36,19 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
             "uav-profile:read");
 
     @Test
-    void adminReceivesEveryPermissionExceptTheExpertOnlyOnes() throws Exception {
+    void adminReceivesEveryPermissionExceptExpertConfigAndFleetWrites() throws Exception {
+        Set<Permission> withheld = Set.of(
+                Permission.MISSION_TYPE_UPDATE_CAPABILITIES,
+                Permission.OPERATING_CONFIG_UPDATE,
+                Permission.UAV_PROFILE_CREATE,
+                Permission.UAV_PROFILE_UPDATE,
+                Permission.UAV_PROFILE_RETIRE,
+                Permission.DRONE_CREATE,
+                Permission.DRONE_UPDATE,
+                Permission.BATTERY_CREATE,
+                Permission.BATTERY_UPDATE);
         List<String> everyPermission = Arrays.stream(Permission.values())
-                .filter(permission -> permission != Permission.MISSION_TYPE_UPDATE_CAPABILITIES
-                        && permission != Permission.OPERATING_CONFIG_UPDATE)
+                .filter(permission -> !withheld.contains(permission))
                 .map(Permission::authority)
                 .sorted()
                 .toList();
@@ -70,6 +79,9 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
                 login(account(Role.TECHNICIAN)),
                 Role.TECHNICIAN,
                 List.of(
+                        "battery:create",
+                        "battery:read",
+                        "battery:update",
                         "drone:create",
                         "drone:read",
                         "drone:update",
