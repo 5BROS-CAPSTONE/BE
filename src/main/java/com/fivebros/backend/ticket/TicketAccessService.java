@@ -9,6 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.fivebros.backend.account.UserAccount;
 import com.fivebros.backend.account.UserAccountRepository;
 import com.fivebros.backend.common.error.ApiException;
+import com.fivebros.backend.common.error.HiddenResourceException;
 import com.fivebros.backend.security.Role;
 
 /**
@@ -18,12 +19,14 @@ import com.fivebros.backend.security.Role;
  *
  * <ul>
  *   <li>Khách chỉ thấy phiếu của mình.
- *   <li>Manager thấy mọi phiếu đã gửi, nhưng chỉ người đang được giao mới thao tác; phiếu chưa giao cho ai thì Manager
+ *   <li>Manager thấy mọi phiếu đã gửi, nhưng chỉ người đang được giao (currentAssigneeId) mới thao tác. Giao phiếu đi
+ *       rồi thì Manager đã tiếp nhận (assignedManagerId) chỉ còn xem và trao đổi. Phiếu chưa có ai tiếp nhận thì Manager
  *       nào cũng nhận được.
  *   <li>Operator chỉ thấy phiếu có lượt bay đang giao cho mình và chỉ thao tác trên lượt bay đó.
  * </ul>
  *
- * <p>Không được xem thì trả 404 như phiếu không tồn tại, để không lộ mã phiếu của người khác. Được xem nhưng không
+ * <p>Không được xem thì trả 404 như phiếu không tồn tại, để không lộ mã phiếu của người khác; nhật ký
+ * vẫn ghi lần bị từ chối. Được xem nhưng không
  * được thao tác thì trả 403.
  */
 @Service
@@ -40,14 +43,25 @@ public class TicketAccessService {
 
     /** Được mở phiếu và trao đổi trên phiếu. Manager đã giao phiếu đi vẫn qua được bước này. */
     public void requireView(UUID actorId, UUID ticketId) {
-        visibleTicket(actorId, ticketId);
+        requireView(actorId, find(ticketId));
     }
 
-    /** Được xử lý phiếu: Manager đang được giao, hoặc Manager bất kỳ khi phiếu chưa giao cho ai. */
+    /** Dùng khi service đã đọc hoặc khóa phiếu trong cùng transaction. */
+    void requireView(UUID actorId, Ticket ticket) {
+        if (!canView(roleOf(actorId), actorId, ticket)) {
+            throw new HiddenResourceException(notFound(), "TICKET_ACCESS_DENIED");
+        }
+    }
+
+    /** Được xử lý phiếu: Manager đang được giao, hoặc Manager bất kỳ khi phiếu đã gửi mà chưa ai tiếp nhận. */
     public void requireProcess(UUID actorId, UUID ticketId) {
-        Ticket ticket = visibleTicket(actorId, ticketId);
-        boolean mine = ticket.assignedManagerId == null || ticket.assignedManagerId.equals(actorId);
-        if (ticket.status == TicketStatus.DRAFT || roleOf(actorId) != Role.MANAGER || !mine) {
+        requireProcess(actorId, find(ticketId));
+    }
+
+    void requireProcess(UUID actorId, Ticket ticket) {
+        requireView(actorId, ticket);
+        boolean unclaimed = ticket.status == TicketStatus.SUBMITTED && ticket.assignedManagerId == null;
+        if (roleOf(actorId) != Role.MANAGER || !unclaimed && !actorId.equals(ticket.currentAssigneeId)) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN, "TICKET_NOT_ASSIGNED", "Only the assigned manager can process this ticket");
         }
@@ -55,7 +69,11 @@ public class TicketAccessService {
 
     /** Được sửa, gửi, phản hồi, hủy hoặc đóng phiếu với tư cách khách hàng sở hữu phiếu. */
     public void requireOwner(UUID actorId, UUID ticketId) {
-        Ticket ticket = visibleTicket(actorId, ticketId);
+        requireOwner(actorId, find(ticketId));
+    }
+
+    void requireOwner(UUID actorId, Ticket ticket) {
+        requireView(actorId, ticket);
         if (roleOf(actorId) != Role.CUSTOMER || !actorId.equals(ticket.customerId)) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN, "TICKET_NOT_OWNED", "Only the customer who owns this ticket can do this");
@@ -72,11 +90,12 @@ public class TicketAccessService {
         }
     }
 
-    private Ticket visibleTicket(UUID actorId, UUID ticketId) {
-        Role role = roleOf(actorId);
-        return tickets.findById(ticketId)
-                .filter(ticket -> canView(role, actorId, ticket))
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "TICKET_NOT_FOUND", "Ticket was not found"));
+    private Ticket find(UUID ticketId) {
+        return tickets.findById(ticketId).orElseThrow(TicketAccessService::notFound);
+    }
+
+    static ApiException notFound() {
+        return new ApiException(HttpStatus.NOT_FOUND, "TICKET_NOT_FOUND", "Ticket was not found");
     }
 
     private boolean canView(Role role, UUID actorId, Ticket ticket) {

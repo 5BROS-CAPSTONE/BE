@@ -181,8 +181,21 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                         .header("Authorization", bearer(customerToken)))
                 .andExpect(status().isNoContent());
         action(customerToken, v, "SUBMIT", Map.of()).andExpect(status().isBadRequest());
-        upload(v, "%PDF-1.7\nReplacement\n%%EOF").andExpect(status().isCreated());
-        v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
+        String big = "%PDF-1.7\n" + "x".repeat(1_100_000);
+        try {
+            // Admin đặt giới hạn tài liệu 1 MB (CFG-04).
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 1");
+            upload(v, big)
+                    .andExpect(status().is(413))
+                    .andExpect(jsonPath("$.code").value("PDF_TOO_LARGE"));
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 2");
+            upload(v, big).andExpect(status().isCreated());
+            // Hạ giới hạn sau khi đã tải lên thì tài liệu cũ vẫn dùng được.
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 1");
+            v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
+        } finally {
+            db.update("UPDATE public.system_settings SET pdf_max_mb = 20");
+        }
         mvc.perform(post(path() + "/comments")
                         .header("Authorization", bearer(customerToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -236,11 +249,59 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
     void draftAccessIsRestrictedToItsOwner() throws Exception {
         mvc.perform(get("/api/v1/tickets")).andExpect(status().isUnauthorized());
         JsonNode draft = setup("MISSION_REQUEST");
-        mvc.perform(get(path()).header("Authorization", bearer(managerToken))).andExpect(status().isForbidden());
+        mvc.perform(get(path()).header("Authorization", bearer(managerToken))).andExpect(status().isNotFound());
         UserAccount other = user("other@s8.test", Role.CUSTOMER);
-        action(login(other), version(draft), "SUBMIT", Map.of()).andExpect(status().isForbidden());
+        action(login(other), version(draft), "SUBMIT", Map.of())
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TICKET_NOT_FOUND"));
+        // Trả 404 để không lộ phiếu, nhưng nhật ký vẫn phải giữ lần truy cập bị từ chối.
+        assertThat(db.queryForList("""
+                SELECT actor_role || ' ' || reason FROM public.audit_events
+                WHERE action_code = 'ACCESS_DENIED' ORDER BY occurred_at
+                """, String.class))
+                .containsExactly("MANAGER TICKET_ACCESS_DENIED", "CUSTOMER TICKET_ACCESS_DENIED");
         mvc.perform(get(path()).header("Authorization", bearer(login(operator))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void handedOverTicketIsProcessedByTheNewManagerAndCustomerRepliesReturnToTheAcceptingOne() throws Exception {
+        JsonNode draft = setup("FIELD_REQUEST");
+        prepareField();
+        long v = version(saved(saveField(version(draft))));
+        upload(v, "%PDF-1.7\nExample\n%%EOF").andExpect(status().isCreated());
+        v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
+        v = version(done(managerToken, v, "START_REVIEW", "UNDER_REVIEW", Map.of()));
+        v = version(done(managerToken, v, "ACCEPT", "IN_PROGRESS", Map.of()));
+
+        UserAccount colleague = user("colleague@s8.test", Role.MANAGER);
+        String colleagueToken = login(colleague);
+        Map<String, Object> question = Map.of("content", "Which gate should we use?");
+        mvc.perform(get(path()).header("Authorization", bearer(colleagueToken))).andExpect(status().isOk());
+        action(colleagueToken, v, "REQUEST_INFORMATION", question)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("TICKET_NOT_ASSIGNED"));
+
+        JsonNode handedOver = done(managerToken, v, "ASSIGN", "IN_PROGRESS", Map.of("recipientId", colleague.getId()));
+        v = version(handedOver);
+        assertThat(handedOver.get("assignedManagerId").asString()).isEqualTo(managerId.toString());
+        assertThat(notified(colleague.getId())).containsExactly("ASSIGN");
+        assertThat(audited()).last().isEqualTo("MANAGER ASSIGN");
+
+        action(managerToken, v, "REQUEST_INFORMATION", question).andExpect(status().isForbidden());
+        mvc.perform(get(path()).header("Authorization", bearer(managerToken))).andExpect(status().isOk());
+        v = version(done(colleagueToken, v, "REQUEST_INFORMATION", "NEEDS_INFO", question));
+        JsonNode answered =
+                done(customerToken, v, "PROVIDE_INFORMATION", "IN_PROGRESS", Map.of("content", "The north gate"));
+        assertThat(answered.get("currentAssigneeId").asString()).isEqualTo(managerId.toString());
+        assertThat(notified(managerId)).containsExactly("PROVIDE_INFORMATION");
+    }
+
+    private java.util.List<String> notified(UUID manager) {
+        return db.queryForList(
+                "SELECT event_code FROM public.internal_notifications WHERE recipient_id = ? ORDER BY created_at",
+                String.class,
+                manager);
     }
 
     private JsonNode setup(String kind) throws Exception {

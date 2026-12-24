@@ -6,6 +6,8 @@ import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import com.fivebros.backend.common.validation.PhoneNumber;
+
 public record UpdateCustomerProfileRequest(
         @Schema(example = "HTX Nông nghiệp Phú Thạnh") @NotBlank @Size(max = 160)
         String displayName,

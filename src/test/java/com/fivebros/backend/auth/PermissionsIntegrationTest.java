@@ -13,8 +13,6 @@ import java.util.Map;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.http.MediaType;
 import tools.jackson.databind.JsonNode;
 
@@ -28,11 +26,29 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
     private static final String PATH = "/api/v1/auth/me/permissions";
 
     private static final List<String> MANAGER_PERMISSIONS = List.of(
-            "area:create", "area:read", "area:update", "audit:read-operations", "drone:read", "uav-profile:read");
+            "area:create",
+            "area:read",
+            "area:update",
+            "audit:read-operations",
+            "drone:read",
+            "mission-type:read",
+            "operating-config:read",
+            "uav-profile:read");
 
     @Test
-    void adminReceivesEveryPermissionInAscendingOrder() throws Exception {
+    void adminReceivesEveryPermissionExceptExpertConfigAndFleetWrites() throws Exception {
+        Set<Permission> withheld = Set.of(
+                Permission.MISSION_TYPE_UPDATE_CAPABILITIES,
+                Permission.OPERATING_CONFIG_UPDATE,
+                Permission.UAV_PROFILE_CREATE,
+                Permission.UAV_PROFILE_UPDATE,
+                Permission.UAV_PROFILE_RETIRE,
+                Permission.DRONE_CREATE,
+                Permission.DRONE_UPDATE,
+                Permission.BATTERY_CREATE,
+                Permission.BATTERY_UPDATE);
         List<String> everyPermission = Arrays.stream(Permission.values())
+                .filter(permission -> !withheld.contains(permission))
                 .map(Permission::authority)
                 .sorted()
                 .toList();
@@ -45,20 +61,51 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
         assertPermissions(login(account(Role.MANAGER)), Role.MANAGER, MANAGER_PERMISSIONS);
     }
 
-    @ParameterizedTest
-    @EnumSource(
-            value = Role.class,
-            names = {"CUSTOMER", "OPERATOR"})
-    void rolesWithoutInternalPermissionsReceiveAnEmptyList(Role role) throws Exception {
-        UserAccount user = role == Role.OPERATOR ? operator : account(role);
+    @Test
+    void expertAndTechnicianBothManageUavProfilesButOnlyTechnicianManagesDrones() throws Exception {
+        assertPermissions(
+                login(account(Role.EXPERT)),
+                Role.EXPERT,
+                List.of(
+                        "mission-type:read",
+                        "mission-type:update-capabilities",
+                        "operating-config:read",
+                        "operating-config:update",
+                        "uav-profile:create",
+                        "uav-profile:read",
+                        "uav-profile:retire",
+                        "uav-profile:update"));
+        assertPermissions(
+                login(account(Role.TECHNICIAN)),
+                Role.TECHNICIAN,
+                List.of(
+                        "battery:create",
+                        "battery:read",
+                        "battery:update",
+                        "drone:create",
+                        "drone:read",
+                        "drone:update",
+                        "operating-config:read",
+                        "uav-profile:create",
+                        "uav-profile:read",
+                        "uav-profile:retire",
+                        "uav-profile:update"));
+    }
 
-        assertPermissions(login(user), role, List.of());
+    @Test
+    void customerWithoutInternalPermissionsReceivesAnEmptyList() throws Exception {
+        assertPermissions(login(account(Role.CUSTOMER)), Role.CUSTOMER, List.of());
+    }
+
+    @Test
+    void operatorOnlyReadsTheOperatingConfig() throws Exception {
+        assertPermissions(login(operator), Role.OPERATOR, List.of("operating-config:read"));
     }
 
     @Test
     void roleChangeIsVisibleOnTheNextCallWithTheSameToken() throws Exception {
         String token = login(operator);
-        assertPermissions(token, Role.OPERATOR, List.of());
+        assertPermissions(token, Role.OPERATOR, List.of("operating-config:read"));
 
         mvc.perform(put("/api/v1/users/" + operator.getId() + "/roles")
                         .header("Authorization", bearer(login(admin)))

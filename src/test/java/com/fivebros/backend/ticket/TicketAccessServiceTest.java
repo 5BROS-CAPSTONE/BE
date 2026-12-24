@@ -82,6 +82,20 @@ class TicketAccessServiceTest extends ApiIntegrationTest {
     }
 
     @Test
+    void handingATicketOverMovesTheRightToProcessIt() {
+        UUID ticket = ticket("IN_PROGRESS", assigned);
+        db.update("UPDATE public.tickets SET current_assignee_id = ? WHERE id = ?", otherManager, ticket);
+
+        allowed(() -> access.requireProcess(otherManager, ticket));
+        allowed(() -> access.requireView(assigned, ticket));
+        rejected(HttpStatus.FORBIDDEN, "TICKET_NOT_ASSIGNED", () -> access.requireProcess(assigned, ticket));
+
+        UUID waiting = ticket("NEEDS_INFO", assigned);
+        db.update("UPDATE public.tickets SET current_assignee_id = ? WHERE id = ?", owner, waiting);
+        rejected(HttpStatus.FORBIDDEN, "TICKET_NOT_ASSIGNED", () -> access.requireProcess(assigned, waiting));
+    }
+
+    @Test
     void anyManagerCanPickUpASubmittedTicketButNobodySeesTheCustomersDraft() {
         UUID submitted = ticket("SUBMITTED", null);
         UUID draft = ticket("DRAFT", null);
@@ -154,10 +168,10 @@ class TicketAccessServiceTest extends ApiIntegrationTest {
         UUID id = UUID.randomUUID();
         db.update("""
                 INSERT INTO public.tickets
-                    (id, code, title, created_by, customer_id, assigned_manager_id, status, created_at, updated_at,
-                     ticket_type, source)
-                VALUES (?, ?, 'Test ticket', ?, ?, ?, ?, now(), now(), 'MISSION_REQUEST', 'CUSTOMER')
-                """, id, "T-" + id, owner, owner, manager, status);
+                    (id, code, title, created_by, customer_id, assigned_manager_id, current_assignee_id, status,
+                     created_at, updated_at, ticket_type, source)
+                VALUES (?, ?, 'Test ticket', ?, ?, ?, ?, ?, now(), now(), 'MISSION_REQUEST', 'CUSTOMER')
+                """, id, "T-" + id, owner, owner, manager, manager, status);
         return id;
     }
 

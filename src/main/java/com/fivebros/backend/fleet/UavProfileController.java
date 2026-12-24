@@ -26,7 +26,7 @@ import com.fivebros.backend.planning.FleetPlanImpact.AssessmentImpact;
 @RequestMapping("/api/v1/uav-profiles")
 @Tag(
         name = "Fleet - UAV Profiles",
-        description = "FLT-01. Shared model specifications; TECHNICIAN/ADMIN write, MANAGER/EXPERT also read.")
+        description = "FLT-01. Shared model specifications; EXPERT/TECHNICIAN write, MANAGER/ADMIN read.")
 public class UavProfileController {
     private final FleetService fleet;
 

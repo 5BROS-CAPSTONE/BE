@@ -197,6 +197,15 @@ Swagger mô tả API và gửi request thật; việc kiểm tra quyền vẫn d
 | PUT | `/api/v1/users/{id}/roles` | Admin |
 | GET | `/api/v1/roles` | Admin |
 | GET | `/api/v1/audit-events` | Admin; Manager chỉ thấy sự kiện nghiệp vụ |
+| GET | `/api/v1/mission-types` | Admin, Expert, Manager; gồm cả loại đã ngưng (CFG-01) |
+| GET | `/api/v1/mission-types/available` | Đã đăng nhập, gồm khách hàng; chỉ loại đang dùng |
+| POST, PUT | `/api/v1/mission-types`, `/{id}`, `/{id}/status` | Admin; sửa cần `version` và `reason` |
+| PUT | `/api/v1/mission-types/{id}/capabilities` | Expert; năng lực drone cần có (CFG-02) |
+| GET | `/api/v1/operating-config` | Admin và mọi nhân viên; bản đang áp dụng và lịch sử (CFG-03) |
+| PUT | `/api/v1/operating-config` | Expert; lưu là áp dụng, cần `baseVersionNo` và `reason` |
+| GET | `/api/v1/system-settings` | Admin; cấu hình của phần mềm (CFG-04) |
+| PUT | `/api/v1/system-settings` | Admin; cần `version` và `reason` |
+| GET | `/api/v1/system-settings/public` | Không cần đăng nhập; tên đơn vị, liên hệ, thông báo bảo trì |
 
 `PUT /users/{id}` cập nhật email, fullName và trường `status` tùy chọn. Bỏ `status` để giữ
 trạng thái hiện tại. `PUT /users/{id}/password` chỉ nhận `password`, mã hóa trước khi lưu
@@ -253,7 +262,8 @@ trong DB để bảo toàn lịch sử, nhưng không còn được đọc/ghi h
 
 JWT mặc định sống 30 phút. Đổi bằng `AUTH_TOKEN_TTL`, ví dụ `PT1H`.
 Đăng nhập trả kèm `refreshToken`; gửi vào `POST /auth/refresh` để lấy cặp token mới. Mỗi refresh token dùng một lần,
-database chỉ lưu hash. Phiên gia hạn được tối đa 12 giờ kể từ lúc đăng nhập, đổi bằng `AUTH_SESSION_MAX_AGE`.
+database chỉ lưu hash. Phiên gia hạn được tối đa 12 giờ kể từ lúc đăng nhập; Admin đổi trong Cấu hình hệ thống,
+biến `AUTH_SESSION_MAX_AGE` không còn dùng.
 Mỗi request kiểm tra phiên và lấy quyền hiện tại từ database, nên logout và đổi role
 có hiệu lực ngay trên những request kế tiếp. Đăng xuất chỉ thu hồi phiên đang sử dụng.
 

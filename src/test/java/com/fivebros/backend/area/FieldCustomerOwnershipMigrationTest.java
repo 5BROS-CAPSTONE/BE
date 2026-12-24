@@ -19,7 +19,7 @@ class FieldCustomerOwnershipMigrationTest {
         TestDatabase database = TestDatabase.create();
         var source = new SingleConnectionDataSource(database.url(), database.username(), database.password(), true);
         try {
-            flyway(source, "20261222100000").migrate();
+            flyway(source, "20261223120000").migrate();
             var db = new JdbcTemplate(source);
             UUID one = customer(db, "one@example.test");
             UUID two = customer(db, "two@example.test");

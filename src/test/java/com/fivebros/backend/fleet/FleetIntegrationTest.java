@@ -37,6 +37,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         jdbc.update("DELETE FROM drone_maintenance_parts");
         jdbc.update("DELETE FROM drone_maintenance_periods");
         jdbc.update("DELETE FROM drone_battery_installations");
+        jdbc.update("DELETE FROM battery_readings");
         jdbc.update("DELETE FROM batteries");
         drones.deleteAllInBatch();
         jdbc.update("UPDATE public.uav_profiles SET current_version_id = NULL");
@@ -114,7 +115,8 @@ class FleetIntegrationTest extends ApiIntegrationTest {
     void recordsTheProfileCreatorWithoutAcceptingAnApprovalFromTheClient() throws Exception {
         UserAccount technician = actor(Role.TECHNICIAN);
         String techToken = login(technician);
-        String adminToken = login(admin);
+        UserAccount expert = actor(Role.EXPERT);
+        String expertToken = login(expert);
         var request = profile("Agras S1 profile creator");
         request.put("dataStatus", "VERIFIED");
         request.put("sourceRecordedBy", "Client supplied reviewer");
@@ -126,24 +128,24 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         assertThat(profile.get("dataStatus").asString()).isEqualTo("UNVERIFIED");
         assertThat(profile.get("sourceRecordedBy").isNull()).isTrue();
 
-        JsonNode drone = createDrone(adminToken, "S1-CREATOR", "S1 drone", profileId);
-        assertThat(drone.get("createdBy").asString()).isEqualTo(admin.getId().toString());
+        JsonNode drone = createDrone(techToken, "S1-CREATOR", "S1 drone", profileId);
+        assertThat(drone.get("createdBy").asString()).isEqualTo(creator);
         assertThat(drone.get("uavProfile").get("createdBy").asString()).isEqualTo(creator);
 
         request.put("version", 0);
-        putBody(adminToken, "/uav-profiles/" + profileId, request)
+        putBody(expertToken, "/uav-profiles/" + profileId, request)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.dataStatus").value("UNVERIFIED"))
                 .andExpect(jsonPath("$.createdBy").value(creator));
         getBody(techToken, "/uav-profiles/" + profileId + "/versions/2")
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.createdBy").value(admin.getId().toString()))
+                .andExpect(jsonPath("$.createdBy").value(expert.getId().toString()))
                 .andExpect(jsonPath("$.sourceRecordedBy").isEmpty());
     }
 
     @Test
     void missingDatasheetValuesStayNullAndOptionalMetadataCanBeCleared() throws Exception {
-        String token = login(admin);
+        String token = login(actor(Role.TECHNICIAN));
         Map<String, Object> payload = profile("Agras T55");
         var specifications = specifications(payload);
         specifications.remove("batteryEnergyWh");
@@ -170,7 +172,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void validatesUnitsRangesCapabilitiesAndSourceWithoutCreatingInvalidProfiles() throws Exception {
-        String token = login(admin);
+        String token = login(actor(Role.TECHNICIAN));
         List<Map<String, Object>> invalidSpecs = List.of(
                 Map.of("batteryCount", 0),
                 Map.of("batteryCount", 1, "batteryCapacityAh", -1),
@@ -218,7 +220,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void duplicateProfileIdentityAndSerialAreRejectedIgnoringCaseAndOuterWhitespace() throws Exception {
-        String token = login(admin);
+        String token = login(actor(Role.TECHNICIAN));
         String profileId = createProfile(token, profile("Agras T25")).get("id").asString();
         Map<String, Object> duplicate = profile(" agras t25 ");
         duplicate.put("manufacturer", "dji");
@@ -243,7 +245,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void listSupportsCombinedFiltersAndPaginationAndTreatsSearchWildcardsLiterally() throws Exception {
-        String token = login(admin);
+        String token = login(actor(Role.TECHNICIAN));
         String p1 = createProfile(token, profile("Agras T25")).get("id").asString();
         String p2 = createProfile(token, profile("Agras T50")).get("id").asString();
         String alphaId = createDrone(token, "A-1", "Field Alpha", p1).get("id").asString();
@@ -287,7 +289,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void staleVersionsDoNotOverwriteProfileOrDroneAndMissingVersionsAreRejected() throws Exception {
-        String token = login(admin);
+        String token = login(actor(Role.TECHNICIAN));
         String profileId = createProfile(token, profile("Agras T25")).get("id").asString();
         Map<String, Object> updated = profile("Agras T25");
         updated.put("version", 0);
@@ -312,7 +314,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void rejectsMissingReferencesInvalidFiltersAndLifecycleEdits() throws Exception {
-        String token = login(admin);
+        String token = login(actor(Role.TECHNICIAN));
         String missing = UUID.randomUUID().toString();
         postBody(token, "/drones", Map.of("serial", "X", "name", "X", "uavProfileId", missing))
                 .andExpect(status().isNotFound())
@@ -357,18 +359,25 @@ class FleetIntegrationTest extends ApiIntegrationTest {
     @ParameterizedTest
     @EnumSource(Role.class)
     void enforcesRolePermissionsForEveryFleetEndpoint(Role role) throws Exception {
-        String adminToken = login(admin);
-        JsonNode profile = createProfile(adminToken, profile("Agras T25"));
+        String techToken = login(actor(Role.TECHNICIAN));
+        JsonNode profile = createProfile(techToken, profile("Agras T25"));
         String profileId = profile.get("id").asString();
-        String droneId = createDrone(adminToken, "Initial", "Initial", profileId)
+        String droneId = createDrone(techToken, "Initial", "Initial", profileId)
                 .get("id")
                 .asString();
-        String token = role == Role.ADMIN ? adminToken : role == Role.OPERATOR ? login(operator) : login(actor(role));
+        String token =
+                switch (role) {
+                    case ADMIN -> login(admin);
+                    case OPERATOR -> login(operator);
+                    case TECHNICIAN -> techToken;
+                    default -> login(actor(role));
+                };
         boolean profileRead =
                 Set.of(Role.ADMIN, Role.EXPERT, Role.MANAGER, Role.TECHNICIAN).contains(role);
-        boolean profileWrite = Set.of(Role.ADMIN, Role.TECHNICIAN).contains(role);
+        boolean profileWrite = Set.of(Role.EXPERT, Role.TECHNICIAN).contains(role);
         boolean droneRead = Set.of(Role.ADMIN, Role.MANAGER, Role.TECHNICIAN).contains(role);
-        boolean droneWrite = Set.of(Role.ADMIN, Role.TECHNICIAN).contains(role);
+        boolean droneWrite = role == Role.TECHNICIAN;
+        boolean batteryRead = Set.of(Role.ADMIN, Role.TECHNICIAN).contains(role);
         for (String path : List.of("/uav-profiles", "/uav-profiles/" + profileId)) {
             getBody(token, path).andExpect(profileRead ? status().isOk() : status().isForbidden());
         }
@@ -388,6 +397,34 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                         "/drones/" + droneId,
                         Map.of("serial", "Initial", "name", "Updated", "uavProfileId", profileId, "version", 0))
                 .andExpect(droneWrite ? status().isOk() : status().isForbidden());
+        for (String path : List.of("/batteries", "/drones/" + droneId + "/batteries")) {
+            getBody(token, path).andExpect(batteryRead ? status().isOk() : status().isForbidden());
+        }
+        postBody(
+                        token,
+                        "/batteries",
+                        Map.of(
+                                "serial",
+                                "Role matrix",
+                                "uavProfileId",
+                                profileId,
+                                "nominalCapacityAh",
+                                30,
+                                "initialSohPercent",
+                                100,
+                                "measuredOn",
+                                LocalDate.now(clock).minusDays(1).toString()))
+                .andExpect(droneWrite ? status().isCreated() : status().isForbidden());
+        if (!droneWrite) {
+            String battery = "/batteries/" + UUID.randomUUID();
+            postBody(token, battery + "/retire", Map.of("version", 0)).andExpect(status().isForbidden());
+            postBody(token, "/drones/" + droneId + "/retire", Map.of("version", 0))
+                    .andExpect(status().isForbidden());
+        }
+        if (!profileWrite) {
+            postBody(token, "/uav-profiles/" + profileId + "/retire", Map.of("version", 0, "reason", "Role matrix"))
+                    .andExpect(status().isForbidden());
+        }
     }
 
     @Test

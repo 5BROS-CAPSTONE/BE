@@ -28,6 +28,8 @@ import tools.jackson.databind.ObjectMapper;
 
 import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.common.error.ApiException;
+import com.fivebros.backend.settings.SystemSettings;
+import com.fivebros.backend.settings.SystemSettingsService;
 import com.fivebros.backend.ticket.dto.TicketDtos.Attachment;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldAction;
 import com.fivebros.backend.ticket.dto.TicketDtos.Kind;
@@ -38,6 +40,7 @@ class TicketAttachments {
     private final TicketService tickets;
     private final TicketData data;
     private final ObjectMapper json;
+    private final SystemSettingsService settings;
     private final Clock clock;
     private final String directory;
 
@@ -45,11 +48,13 @@ class TicketAttachments {
             TicketService tickets,
             TicketData data,
             ObjectMapper json,
+            SystemSettingsService settings,
             Clock clock,
             @Value("${S8_ATTACHMENT_DIRECTORY:}") String directory) {
         this.tickets = tickets;
         this.data = data;
         this.json = json;
+        this.settings = settings;
         this.clock = clock;
         this.directory = directory;
     }
@@ -103,13 +108,13 @@ class TicketAttachments {
 
     @Transactional(readOnly = true)
     public List<Attachment> list(UUID id, UUID actor, boolean customer) {
-        tickets.visible(id, actor, customer);
+        tickets.visible(id, actor);
         return data.attachments(id, customer, null);
     }
 
     @Transactional(readOnly = true)
     public Download download(UUID id, UUID attachment, UUID actor, boolean customer) {
-        tickets.visible(id, actor, customer);
+        tickets.visible(id, actor);
         var item = metadata(id, attachment, customer);
         var type = DocumentType.from(MediaType.parseMediaType(data.attachmentMime(attachment)));
         var resource = new FileSystemResource(path(attachment, type.extension));
@@ -141,7 +146,7 @@ class TicketAttachments {
     }
 
     private Ticket forEdit(UUID id, UUID actor, long version) {
-        Ticket ticket = tickets.locked(id, actor, true, version);
+        Ticket ticket = tickets.locked(id, actor, version);
         if (!actor.equals(ticket.currentAssigneeId)
                 || ticket.status != TicketStatus.DRAFT && ticket.status != TicketStatus.NEEDS_INFO) {
             throw new ApiException(
@@ -166,6 +171,7 @@ class TicketAttachments {
     }
 
     private long writeDocument(InputStream input, Path target, DocumentType type) {
+        SystemSettings limits = type == DocumentType.PDF ? settings.current() : null;
         boolean created = false;
         boolean complete = false;
         try {
@@ -186,6 +192,12 @@ class TicketAttachments {
                                 HttpStatus.PAYLOAD_TOO_LARGE,
                                 "INVALID_DOCUMENT_FILE",
                                 "Each land document must be at most 10 MB");
+                    }
+                    if (limits != null && size >= limits.pdfMaxBytes()) {
+                        throw new ApiException(
+                                HttpStatus.PAYLOAD_TOO_LARGE,
+                                "PDF_TOO_LARGE",
+                                "Each PDF must be smaller than " + limits.getPdfMaxMb() + " MB");
                     }
                     out.write(buffer, 0, length);
                 }

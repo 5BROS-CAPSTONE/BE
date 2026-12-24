@@ -250,6 +250,21 @@ class AuditIntegrationTest extends ApiIntegrationTest {
         assertThat(actions(events(login(admin), "entityType=USER_ACCOUNT"))).contains("LOGIN_FAILED", "LOGIN");
     }
 
+    /** Nhóm chốt 24/12/2026: Manager xem được nhật ký pin và lượt bay, không chỉ drone. */
+    @Test
+    void managersReadBatteryAndFlightRecordEvents() throws Exception {
+        UserAccount manager = users.saveAndFlush(new UserAccount(
+                "manager@example.test", "Manager", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
+        String token = login(manager);
+        audit.record(admin.getId(), "BATTERY", UUID.randomUUID(), "RECORD_SOH", null, null, null);
+        audit.record(admin.getId(), "BATTERY_IMPORT", UUID.randomUUID(), "IMPORT_SOH", null, null, null);
+        audit.record(admin.getId(), "FLIGHT_RECORD", UUID.randomUUID(), "RECORD_PREFLIGHT_SOC", null, null, null);
+
+        assertThat(actions(events(token, "entityType=BATTERY"))).containsExactly("RECORD_SOH");
+        assertThat(actions(events(token, "entityType=BATTERY_IMPORT"))).containsExactly("IMPORT_SOH");
+        assertThat(actions(events(token, "entityType=FLIGHT_RECORD"))).containsExactly("RECORD_PREFLIGHT_SOC");
+    }
+
     @Test
     void eventsOfATicketAreFoundByTicketEvenWhenTheyHappenOnItsRecords() throws Exception {
         UUID ticket = UUID.randomUUID();

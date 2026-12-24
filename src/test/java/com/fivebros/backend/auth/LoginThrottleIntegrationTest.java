@@ -17,6 +17,9 @@ import com.fivebros.backend.support.ApiIntegrationTest;
 
 class LoginThrottleIntegrationTest extends ApiIntegrationTest {
 
+    /** Giá trị ban đầu trong bảng system_settings. */
+    private static final int MAX_FAILURES = 5;
+
     private static final String WRONG = "Wrong-Password-123";
 
     @Autowired
@@ -24,7 +27,7 @@ class LoginThrottleIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void fiveWrongPasswordsBlockEvenTheCorrectOneButNotOtherAccounts() throws Exception {
-        fail(operator.getEmail(), LoginThrottle.MAX_FAILURES);
+        fail(operator.getEmail(), MAX_FAILURES);
 
         assertBlocked(operator.getEmail(), PASSWORD);
         assertBlocked("OPERATOR@example.test", PASSWORD);
@@ -33,17 +36,17 @@ class LoginThrottleIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void failuresOlderThanTheWindowNoLongerCount() throws Exception {
-        fail(operator.getEmail(), LoginThrottle.MAX_FAILURES);
+        fail(operator.getEmail(), MAX_FAILURES);
         ageEvents("");
-        fail(operator.getEmail(), LoginThrottle.MAX_FAILURES - 1);
+        fail(operator.getEmail(), MAX_FAILURES - 1);
 
         attempt(operator.getEmail(), PASSWORD).andExpect(status().isOk());
     }
 
     @Test
     void blockedAttemptsAreLoggedButNotCounted() throws Exception {
-        fail(operator.getEmail(), LoginThrottle.MAX_FAILURES);
-        for (int attempt = 0; attempt < LoginThrottle.MAX_FAILURES; attempt++) {
+        fail(operator.getEmail(), MAX_FAILURES);
+        for (int attempt = 0; attempt < MAX_FAILURES; attempt++) {
             assertBlocked(operator.getEmail(), WRONG);
         }
         ageEvents(" WHERE reason = 'BAD_CREDENTIALS'");
@@ -53,16 +56,16 @@ class LoginThrottleIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void aSuccessfulLoginResetsTheCount() throws Exception {
-        fail(operator.getEmail(), LoginThrottle.MAX_FAILURES - 1);
+        fail(operator.getEmail(), MAX_FAILURES - 1);
         attempt(operator.getEmail(), PASSWORD).andExpect(status().isOk());
-        fail(operator.getEmail(), LoginThrottle.MAX_FAILURES - 1);
+        fail(operator.getEmail(), MAX_FAILURES - 1);
 
         attempt(operator.getEmail(), PASSWORD).andExpect(status().isOk());
     }
 
     @Test
     void anAdminPasswordResetLiftsTheBlock() throws Exception {
-        fail(operator.getEmail(), LoginThrottle.MAX_FAILURES);
+        fail(operator.getEmail(), MAX_FAILURES);
         String password = "Another-Test-Password!";
         mvc.perform(put("/api/v1/users/" + operator.getId() + "/password")
                         .header("Authorization", bearer(login(admin)))
@@ -75,7 +78,7 @@ class LoginThrottleIntegrationTest extends ApiIntegrationTest {
 
     @Test
     void unknownEmailsAreBlockedTheSameWaySoTheyCannotBeToldApart() throws Exception {
-        fail("nobody@example.test", LoginThrottle.MAX_FAILURES);
+        fail("nobody@example.test", MAX_FAILURES);
 
         assertBlocked("nobody@example.test", WRONG);
     }
