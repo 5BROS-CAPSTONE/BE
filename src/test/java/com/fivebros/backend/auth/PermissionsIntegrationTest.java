@@ -53,6 +53,32 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
+    void expertAndTechnicianBothManageUavProfilesButOnlyTechnicianManagesDrones() throws Exception {
+        assertPermissions(
+                login(account(Role.EXPERT)),
+                Role.EXPERT,
+                List.of(
+                        "mission-type:read",
+                        "mission-type:update-capabilities",
+                        "operating-config:read",
+                        "operating-config:update",
+                        "uav-profile:create",
+                        "uav-profile:read",
+                        "uav-profile:update"));
+        assertPermissions(
+                login(account(Role.TECHNICIAN)),
+                Role.TECHNICIAN,
+                List.of(
+                        "drone:create",
+                        "drone:read",
+                        "drone:update",
+                        "operating-config:read",
+                        "uav-profile:create",
+                        "uav-profile:read",
+                        "uav-profile:update"));
+    }
+
+    @Test
     void customerWithoutInternalPermissionsReceivesAnEmptyList() throws Exception {
         assertPermissions(login(account(Role.CUSTOMER)), Role.CUSTOMER, List.of());
     }

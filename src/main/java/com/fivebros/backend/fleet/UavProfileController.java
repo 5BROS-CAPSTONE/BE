@@ -23,7 +23,7 @@ import com.fivebros.backend.common.PageResponse;
 @RequestMapping("/api/v1/uav-profiles")
 @Tag(
         name = "Fleet - UAV Profiles",
-        description = "FLT-01. Shared model specifications; EXPERT/ADMIN write, MANAGER/TECHNICIAN also read.")
+        description = "FLT-01. Shared model specifications; EXPERT/TECHNICIAN/ADMIN write, MANAGER also reads.")
 public class UavProfileController {
     private final FleetService fleet;
 

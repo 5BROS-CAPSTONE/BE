@@ -319,7 +319,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         String token = role == Role.ADMIN ? adminToken : role == Role.OPERATOR ? login(operator) : login(actor(role));
         boolean profileRead =
                 Set.of(Role.ADMIN, Role.EXPERT, Role.MANAGER, Role.TECHNICIAN).contains(role);
-        boolean profileWrite = Set.of(Role.ADMIN, Role.EXPERT).contains(role);
+        boolean profileWrite = Set.of(Role.ADMIN, Role.EXPERT, Role.TECHNICIAN).contains(role);
         boolean droneRead = Set.of(Role.ADMIN, Role.MANAGER, Role.TECHNICIAN).contains(role);
         boolean droneWrite = Set.of(Role.ADMIN, Role.TECHNICIAN).contains(role);
         for (String path : List.of("/uav-profiles", "/uav-profiles/" + profileId)) {

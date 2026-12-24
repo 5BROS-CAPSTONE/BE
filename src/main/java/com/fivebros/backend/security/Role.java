@@ -34,6 +34,8 @@ public enum Role {
             "Maintenance Technician",
             Set.of(
                     Permission.UAV_PROFILE_READ,
+                    Permission.UAV_PROFILE_CREATE,
+                    Permission.UAV_PROFILE_UPDATE,
                     Permission.DRONE_READ,
                     Permission.DRONE_CREATE,
                     Permission.DRONE_UPDATE,
