@@ -6,13 +6,17 @@ import java.util.List;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
 import tools.jackson.databind.JsonNode;
 
+import com.fivebros.backend.area.dto.CustomerFieldDtos.CustomerField;
 import com.fivebros.backend.area.dto.PolygonGeometry;
 import com.fivebros.backend.ticket.TicketStatus;
 
@@ -25,8 +29,11 @@ public final class TicketDtos {
     }
 
     public enum FieldAction {
+        @JsonAlias("ADD_FIELD")
         ADD,
+        @JsonAlias("EDIT_FIELD")
         UPDATE,
+        @JsonAlias("DEACTIVATE_FIELD")
         DEACTIVATE
     }
 
@@ -65,16 +72,17 @@ public final class TicketDtos {
 
     public record FieldInput(
             @NotNull FieldAction action,
-            @NotNull UUID farmId,
             UUID targetFieldId,
             @Size(max = 1000) String name,
             @Size(max = 4000) String address,
             @Valid PolygonGeometry boundary,
-            @Size(max = 4000) String deactivationReason) {}
+            @Size(max = 4000) String deactivationReason,
+
+            @DecimalMin("0.000001") @Digits(integer = 18, fraction = 6)
+            BigDecimal declaredAreaM2) {}
 
     public record FieldView(
             FieldAction action,
-            UUID farmId,
             UUID targetFieldId,
             String name,
             String address,
@@ -82,6 +90,12 @@ public final class TicketDtos {
             BigDecimal areaM2,
             UUID createdFieldId,
             String deactivationReason) {}
+
+    public record ExecuteField(
+            @NotNull @PositiveOrZero Long version,
+            @PositiveOrZero Long fieldVersion) {}
+
+    public record FieldExecution(CustomerField field, long ticketVersion) {}
 
     public record MissionInput(
             UUID fieldId,

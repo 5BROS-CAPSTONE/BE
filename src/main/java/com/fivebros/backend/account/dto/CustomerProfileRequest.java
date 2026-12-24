@@ -9,7 +9,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public record CustomerProfileRequest(
         @Schema(
                 example = "HTX Nông nghiệp Phú Thạnh",
-                description = "Tên hiển thị trên phiếu và trang trại. Để trống thì lấy họ và tên của tài khoản.")
+                description = "Tên hiển thị trên phiếu và cánh đồng. Để trống thì lấy họ và tên của tài khoản.")
         @Size(max = 160)
         String displayName,
 

@@ -27,7 +27,7 @@ public enum Role {
                     Permission.DRONE_UPDATE)),
     /**
      * Khách hàng của dịch vụ phun. Không có permission nội bộ nào: chỉ xem và sửa dữ liệu của chính mình
-     * (hồ sơ, trang trại được gán, phiếu yêu cầu), kiểm tra theo quyền sở hữu ở từng API chứ không theo
+     * (hồ sơ, cánh đồng của mình, phiếu yêu cầu), kiểm tra theo quyền sở hữu ở từng API chứ không theo
      * permission chung.
      */
     CUSTOMER("Customer", Set.of());

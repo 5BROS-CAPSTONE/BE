@@ -15,14 +15,20 @@ import com.fivebros.backend.area.dto.BoundaryPreview;
 @Entity
 @Table(name = "fields")
 public class Field extends AreaRecord {
-    @Column(nullable = false, updatable = false)
-    private UUID farmId;
+    @Column(updatable = false)
+    private UUID customerId;
 
     @Column(nullable = false, length = 160)
     private String name;
 
     @Column(length = 2000)
     private String description;
+
+    @Column(columnDefinition = "text")
+    private String addressText;
+
+    private Instant deactivatedAt;
+    private UUID deactivatedBy;
 
     private Double referenceLatitude;
     private Double referenceLongitude;
@@ -49,9 +55,9 @@ public class Field extends AreaRecord {
 
     protected Field() {}
 
-    Field(UUID farmId, UUID actor, Instant now) {
+    Field(UUID customerId, UUID actor, Instant now) {
         super(actor, now);
-        this.farmId = farmId;
+        this.customerId = customerId;
     }
 
     void updateProfile(String name, String description, Double latitude, Double longitude, UUID actor, Instant now) {
@@ -66,6 +72,15 @@ public class Field extends AreaRecord {
         declaredAreaM2 = area;
     }
 
+    void useDeclaredArea(BigDecimal area) {
+        declaredAreaM2 = area;
+        boundaryGeojson = null;
+        boundarySource = BoundarySource.NONE;
+        computedAreaM2 = null;
+        perimeterM = null;
+        areaSource = AreaSource.MANUAL;
+    }
+
     void replaceBoundary(String geojson, BoundarySource source, BoundaryPreview preview, UUID actor, Instant now) {
         boundaryGeojson = geojson;
         boundarySource = source;
@@ -75,8 +90,30 @@ public class Field extends AreaRecord {
         touch(actor, now);
     }
 
-    public UUID getFarmId() {
-        return farmId;
+    public UUID getCustomerId() {
+        return customerId;
+    }
+
+    public String getAddressText() {
+        return addressText;
+    }
+
+    void updateAddress(String address) {
+        addressText = address == null || address.isBlank() ? null : address.strip();
+    }
+
+    public Instant getDeactivatedAt() {
+        return deactivatedAt;
+    }
+
+    public UUID getDeactivatedBy() {
+        return deactivatedBy;
+    }
+
+    void deactivate(UUID actor, Instant now) {
+        deactivatedAt = now;
+        deactivatedBy = actor;
+        touch(actor, now);
     }
 
     public String getName() {

@@ -11,7 +11,7 @@ import jakarta.persistence.Table;
 /**
  * Hồ sơ khách hàng gắn 1-1 với tài khoản có role CUSTOMER (ERD V3, bảng customer_profiles).
  *
- * <p>Phiếu yêu cầu, gán trang trại và thông báo cho khách đều trỏ vào user_id của bảng này, nên hồ sơ được
+ * <p>Phiếu yêu cầu, cánh đồng và thông báo cho khách đều trỏ vào user_id của bảng này, nên hồ sơ được
  * tạo cùng giao dịch với tài khoản và tài khoản khách không được đổi sang role khác.
  */
 @Entity

@@ -1,6 +1,7 @@
 package com.fivebros.backend.ticket;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -42,24 +43,21 @@ class TicketRequirements {
         FieldView old = data.field(ticket.id).orElse(null);
         if (old != null
                 && old.action() != null
-                && (old.action() != input.action()
-                        || !old.farmId().equals(input.farmId())
-                        || !java.util.Objects.equals(old.targetFieldId(), input.targetFieldId()))) {
+                && (old.action() != input.action() || !Objects.equals(old.targetFieldId(), input.targetFieldId()))) {
             throw invalid("The saved field action and target cannot be changed");
-        }
-        if (!data.assignedToFarm(ticket.customerId, input.farmId())) {
-            throw invalid("Select one of the customer's assigned farms");
         }
         if (input.action() == FieldAction.ADD) {
             if (input.targetFieldId() != null) throw invalid("An ADD request cannot select an existing field");
-        } else if (input.targetFieldId() == null
-                || !data.eligibleField(input.targetFieldId(), ticket.customerId, input.farmId(), false)) {
-            throw invalid("Select an active field in the requested farm");
+        } else {
+            requireOwnedActiveField(ticket, input.targetFieldId());
         }
-        boolean edits = input.name() != null || input.address() != null || input.boundary() != null;
-        if (input.action() == FieldAction.UPDATE && edits && !data.hasUploadedPdf(ticket.id, ticket.customerId)) {
-            throw invalid("A new PDF under 20 MB is required before editing a field");
+        if (input.declaredAreaM2() != null && input.boundary() != null) {
+            throw invalid("Choose either a polygon or a declared area for the S7 request");
         }
+        boolean edits = input.name() != null
+                || input.address() != null
+                || input.boundary() != null
+                || input.declaredAreaM2() != null;
         if (input.action() == FieldAction.DEACTIVATE && edits
                 || input.action() != FieldAction.DEACTIVATE && input.deactivationReason() != null) {
             throw invalid("The request contains fields that do not apply to the selected action");
@@ -72,22 +70,62 @@ class TicketRequirements {
     }
 
     void validateFieldSubmission(Ticket ticket) {
-        FieldView field = data.field(ticket.id).orElseThrow(() -> invalid("Field request details are required"));
-        if (field.action() == null || !data.assignedToFarm(ticket.customerId, field.farmId())) {
-            throw invalid("The field action and an assigned farm are required");
+        validateCustomerFieldSubmission(
+                ticket, data.field(ticket.id).orElseThrow(() -> invalid("Field request details are required")));
+    }
+
+    private void validateCustomerFieldSubmission(Ticket ticket, FieldView request) {
+        if (request.action() == null) throw invalid("The field action is required");
+        boolean needsDocument;
+        if (request.action() == FieldAction.ADD) {
+            if (blank(request.name())
+                    || blank(request.address())
+                    || request.boundary() == null && request.areaM2() == null) {
+                throw invalid("Enter a name, address and a boundary or declared area");
+            }
+            needsDocument = true;
+        } else {
+            var current = requireOwnedActiveField(ticket, request.targetFieldId());
+            if (request.action() == FieldAction.DEACTIVATE) {
+                if (blank(request.deactivationReason())) throw invalid("Enter a deactivation reason");
+                return;
+            }
+            if (blank(request.name())
+                    && blank(request.address())
+                    && request.boundary() == null
+                    && request.areaM2() == null) {
+                throw invalid("Enter at least one proposed field change");
+            }
+            needsDocument = request.boundary() != null
+                    ? !sameBoundary(current.boundary(), request.boundary())
+                    : request.areaM2() != null
+                            && (current.boundary() != null
+                                    || current.declaredAreaM2() == null
+                                    || request.areaM2().compareTo(current.declaredAreaM2()) != 0);
         }
-        if (field.action() != FieldAction.ADD
-                && (field.targetFieldId() == null
-                        || !data.eligibleField(field.targetFieldId(), ticket.customerId, field.farmId(), false))) {
-            throw invalid("The selected field must be active and belong to the assigned farm");
+        if (needsDocument && data.landDocumentCount(ticket.id, ticket.customerId) == 0) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "LAND_DOCUMENT_REQUIRED", "Attach a valid land document");
         }
-        if (field.action() != FieldAction.DEACTIVATE && !data.hasUploadedPdf(ticket.id, ticket.customerId)) {
-            throw invalid("Attach a valid PDF under 20 MB before submitting");
+    }
+
+    private TicketData.CustomerFieldGeometry requireOwnedActiveField(Ticket ticket, UUID field) {
+        if (field == null) throw invalid("Select an active field you own");
+        return data.ownedActiveField(field, ticket.customerId)
+                .orElseThrow(() -> invalid("Select an active field you own"));
+    }
+
+    private boolean sameBoundary(String current, JsonNode proposed) {
+        if (current == null) return false;
+        var a = json.readValue(current, PolygonGeometry.class).coordinates().getFirst();
+        var b = json.treeToValue(proposed, PolygonGeometry.class).coordinates().getFirst();
+        if (a.size() != b.size()) return false;
+        int count = a.size() - 1;
+        int start = a.indexOf(b.getFirst());
+        if (start < 0 || start >= count) return false;
+        for (int i = 0; i < count; i++) {
+            if (!a.get((start + i) % count).equals(b.get(i))) return false;
         }
-        if (field.action() == FieldAction.ADD
-                && (blank(field.name()) || blank(field.address()) || field.boundary() == null)) {
-            throw invalid("A name, address and boundary are required to add a field");
-        }
+        return true;
     }
 
     TicketRequirementRevision saveDraft(Ticket ticket, MissionInput input, Instant now) {
@@ -110,12 +148,12 @@ class TicketRequirements {
         FieldInput current = currentField(ticket);
         var proposed = new FieldInput(
                 input.action(),
-                input.farmId(),
                 input.targetFieldId(),
                 orCurrent(input.name(), current.name()),
                 orCurrent(input.address(), current.address()),
-                orCurrent(input.boundary(), current.boundary()),
-                orCurrent(input.deactivationReason(), current.deactivationReason()));
+                input.declaredAreaM2() == null ? orCurrent(input.boundary(), current.boundary()) : null,
+                orCurrent(input.deactivationReason(), current.deactivationReason()),
+                input.boundary() == null ? orCurrent(input.declaredAreaM2(), current.declaredAreaM2()) : null);
         TicketRequirementRevision revision = pendingRevision(ticket, actor, reason, now);
         revision.fieldId = input.targetFieldId();
         revision.termsSnapshot = json.writeValueAsString(proposed);
@@ -141,12 +179,12 @@ class TicketRequirements {
         FieldView field = data.field(ticket.id).orElseThrow(() -> invalid("Field request details are required"));
         return new FieldInput(
                 field.action(),
-                field.farmId(),
                 field.targetFieldId(),
                 field.name(),
                 field.address(),
                 field.boundary() == null ? null : json.treeToValue(field.boundary(), PolygonGeometry.class),
-                field.deactivationReason());
+                field.deactivationReason(),
+                field.boundary() == null ? field.areaM2() : null);
     }
 
     private static <T> T orCurrent(T value, T current) {
@@ -212,8 +250,8 @@ class TicketRequirements {
     }
 
     private void validateMissionReferences(Ticket ticket, MissionInput input) {
-        if (input.fieldId() != null && !data.eligibleField(input.fieldId(), ticket.customerId, null, true)) {
-            throw invalid("Select a verified field in one of the customer's assigned farms");
+        if (input.fieldId() != null && !data.eligibleField(input.fieldId(), ticket.customerId)) {
+            throw invalid("Select an active field owned by the customer");
         }
         if (input.missionTypeId() != null
                 && data.missionSchema(input.missionTypeId()).isEmpty()) {

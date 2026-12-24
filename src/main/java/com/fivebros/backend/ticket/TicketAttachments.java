@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -18,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -32,7 +34,6 @@ import com.fivebros.backend.ticket.dto.TicketDtos.Kind;
 
 @Service
 class TicketAttachments {
-    static final long PDF_LIMIT_BYTES = 20_000_000;
     private static final Logger log = LoggerFactory.getLogger(TicketAttachments.class);
     private final TicketService tickets;
     private final TicketData data;
@@ -54,9 +55,10 @@ class TicketAttachments {
     }
 
     @Transactional
-    public Attachment upload(UUID id, UUID actor, long version, String fileName, InputStream input) {
+    public Attachment upload(
+            UUID id, UUID actor, long version, String fileName, MediaType mediaType, InputStream input) {
         Ticket ticket = forEdit(id, actor, version);
-        var field = data.field(id).orElseThrow(() -> invalid("Save the field action before attaching a PDF"));
+        var field = data.field(id).orElseThrow(() -> invalid("Save the field action before attaching a document"));
         if (field.action() != FieldAction.ADD && field.action() != FieldAction.UPDATE) {
             throw invalid("Use a field add or update request to attach evidence");
         }
@@ -65,9 +67,13 @@ class TicketAttachments {
                 || fileName.codePoints().anyMatch(Character::isISOControl)
                 || fileName.contains("/")
                 || fileName.contains("\\")) throw invalid("The file name is invalid");
+        DocumentType type = DocumentType.from(mediaType);
+        if (data.landDocumentCount(id, actor) >= TicketData.S7_DOCUMENT_LIMIT_COUNT) {
+            throw invalidDocument("Attach at most ten land documents per request");
+        }
         UUID attachmentId = UUID.randomUUID();
-        Path file = path(attachmentId);
-        long size = writePdf(input, file);
+        Path file = path(attachmentId, type.extension);
+        long size = writeDocument(input, file, type);
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
@@ -75,7 +81,8 @@ class TicketAttachments {
             }
         });
         var item = new Attachment(attachmentId, fileName, size, clock.instant(), false);
-        data.addAttachment(id, actor, item);
+        data.addAttachment(
+                id, actor, item, type.mediaType.toString(), file.getFileName().toString());
         data.event(
                 ticket,
                 actor,
@@ -104,9 +111,10 @@ class TicketAttachments {
     public Download download(UUID id, UUID attachment, UUID actor, boolean customer) {
         tickets.visible(id, actor, customer);
         var item = metadata(id, attachment, customer);
-        var resource = new FileSystemResource(path(attachment));
+        var type = DocumentType.from(MediaType.parseMediaType(data.attachmentMime(attachment)));
+        var resource = new FileSystemResource(path(attachment, type.extension));
         if (!resource.isReadable()) throw missing();
-        return new Download(item, resource);
+        return new Download(item, resource, type.mediaType);
     }
 
     @Transactional
@@ -147,23 +155,23 @@ class TicketAttachments {
         return data.attachments(id, customer, attachment).stream().findFirst().orElseThrow(TicketAttachments::missing);
     }
 
-    private Path path(UUID id) {
+    private Path path(UUID id, String extension) {
         if (directory.isBlank()) {
             throw new ApiException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "ATTACHMENT_STORAGE_UNAVAILABLE",
                     "Ticket document storage is not configured");
         }
-        return Path.of(directory).toAbsolutePath().normalize().resolve(id + ".pdf");
+        return Path.of(directory).toAbsolutePath().normalize().resolve(id + extension);
     }
 
-    private long writePdf(InputStream input, Path target) {
+    private long writeDocument(InputStream input, Path target, DocumentType type) {
         boolean created = false;
         boolean complete = false;
         try {
-            byte[] header = input.readNBytes(5);
-            if (!"%PDF-".equals(new String(header, StandardCharsets.US_ASCII))) {
-                throw invalid("Only PDF documents are accepted");
+            byte[] header = input.readNBytes(type.signature.length);
+            if (!Arrays.equals(type.signature, header)) {
+                throw invalidDocument("The file contents do not match the supplied document type");
             }
             Files.createDirectories(target.getParent());
             long size = header.length;
@@ -173,9 +181,11 @@ class TicketAttachments {
                 byte[] buffer = new byte[8192];
                 for (int length; (length = input.read(buffer)) != -1; ) {
                     size += length;
-                    if (size >= PDF_LIMIT_BYTES) {
+                    if (size > TicketData.S7_DOCUMENT_LIMIT_BYTES) {
                         throw new ApiException(
-                                HttpStatus.PAYLOAD_TOO_LARGE, "PDF_TOO_LARGE", "Each PDF must be smaller than 20 MB");
+                                HttpStatus.PAYLOAD_TOO_LARGE,
+                                "INVALID_DOCUMENT_FILE",
+                                "Each land document must be at most 10 MB");
                     }
                     out.write(buffer, 0, length);
                 }
@@ -191,6 +201,33 @@ class TicketAttachments {
         }
     }
 
+    private static ApiException invalidDocument(String detail) {
+        return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_DOCUMENT_FILE", detail);
+    }
+
+    private enum DocumentType {
+        PDF(MediaType.APPLICATION_PDF, ".pdf", "%PDF-".getBytes(StandardCharsets.US_ASCII)),
+        JPEG(MediaType.IMAGE_JPEG, ".jpg", new byte[] {(byte) 0xff, (byte) 0xd8, (byte) 0xff}),
+        PNG(MediaType.IMAGE_PNG, ".png", new byte[] {(byte) 0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a});
+
+        private final MediaType mediaType;
+        private final String extension;
+        private final byte[] signature;
+
+        DocumentType(MediaType mediaType, String extension, byte[] signature) {
+            this.mediaType = mediaType;
+            this.extension = extension;
+            this.signature = signature;
+        }
+
+        static DocumentType from(MediaType mediaType) {
+            return Arrays.stream(values())
+                    .filter(type -> type.mediaType.equalsTypeAndSubtype(mediaType))
+                    .findFirst()
+                    .orElseThrow(() -> invalidDocument("Use a PDF, JPG or PNG document"));
+        }
+    }
+
     private static void deleteFailedUpload(Path path) {
         try {
             Files.deleteIfExists(path);
@@ -203,5 +240,5 @@ class TicketAttachments {
         return new ApiException(HttpStatus.NOT_FOUND, "TICKET_ATTACHMENT_NOT_FOUND", "Ticket document not found");
     }
 
-    record Download(Attachment metadata, FileSystemResource resource) {}
+    record Download(Attachment metadata, FileSystemResource resource, MediaType mediaType) {}
 }
