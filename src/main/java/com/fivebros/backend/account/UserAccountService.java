@@ -316,7 +316,7 @@ public class UserAccountService {
             throw lastAdministratorRequired();
         }
         if (user.getRoles().contains(Role.CUSTOMER) != roles.contains(Role.CUSTOMER)) {
-            // Phiếu, trang trại và thông báo của khách trỏ vào customer_profiles, nên không đổi qua lại
+            // Phiếu, cánh đồng và thông báo của khách trỏ vào customer_profiles, nên không đổi qua lại
             // giữa khách và nhân viên; cần vai trò khác thì tạo tài khoản mới.
             throw new ApiException(
                     HttpStatus.CONFLICT,

@@ -12,7 +12,7 @@ import com.fivebros.backend.area.dto.PolygonGeometry;
 import com.fivebros.backend.common.error.ApiException;
 
 class BoundaryServiceTest {
-    private final BoundaryService service = new BoundaryService(new AreaProperties(2000, 5242880, 100));
+    private final BoundaryService service = new BoundaryService(new AreaProperties(2000));
 
     @Test
     void matchesIndependentWgs84FixtureAndIncludesClosingEdge() {
@@ -49,7 +49,7 @@ class BoundaryServiceTest {
                 new PolygonGeometry("Polygon", List.of(List.of(p(0, 0), p(1, 0), p(1, 1)), List.of(p(0, 0)))));
         for (var input : invalid)
             assertThatThrownBy(() -> service.preview(input)).isInstanceOf(ApiException.class);
-        BoundaryService limited = new BoundaryService(new AreaProperties(3, 1000, 2));
+        BoundaryService limited = new BoundaryService(new AreaProperties(3));
         assertThatThrownBy(() -> limited.preview(polygon(List.of(p(0, 0), p(1, 0), p(1, 1), p(0, 1)))))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("3 to 3");

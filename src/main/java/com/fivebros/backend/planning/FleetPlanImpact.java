@@ -12,7 +12,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.fivebros.backend.notification.InternalNotificationService;
 
-/** DC.1 for changes to a drone or its shared profile. */
+/** DC.1 for changes to a field, drone, or shared UAV Profile. */
 @Service
 public class FleetPlanImpact {
     private static final String PLANS = """
@@ -28,8 +28,13 @@ public class FleetPlanImpact {
             JOIN drones d ON d.id = p.drone_id
             LEFT JOIN user_roles current_manager ON current_manager.user_id = t.current_assignee_id
                 AND current_manager.role = 'MANAGER'
-            WHERE r.status = 'PLANNED'
-              AND CASE WHEN :byProfile THEN d.uav_profile_id = :target ELSE d.id = :target END
+            WHERE (r.status = 'PLANNED' OR (:byField AND r.status IN ('ASSESSED', 'APPROVED')))
+              AND CASE WHEN :byField THEN EXISTS (
+                    SELECT 1 FROM ticket_requirement_revisions rev
+                    WHERE rev.ticket_id = p.ticket_id AND rev.revision_no = p.requirement_revision_no
+                      AND rev.field_id = :target
+                  )
+                  WHEN :byProfile THEN d.uav_profile_id = :target ELSE d.id = :target END
             ORDER BY r.id
             """;
 
@@ -56,14 +61,43 @@ public class FleetPlanImpact {
     public record AssessmentImpact(PlannedFlight flight, UUID assessmentId) {}
 
     public List<AssessmentImpact> preview(UUID target, boolean byProfile) {
-        return plans(target, byProfile, false).stream()
+        return plans(target, byProfile, false, false).stream()
                 .flatMap(plan -> affectedAssessments(plan).stream().map(id -> new AssessmentImpact(plan, id)))
                 .toList();
     }
 
+    public List<PlannedFlight> previewField(UUID field) {
+        return plans(field, false, true, false);
+    }
+
     @Transactional(propagation = Propagation.MANDATORY)
     public void invalidate(UUID target, boolean byProfile, boolean release, String reason, UUID actor, Instant now) {
-        for (PlannedFlight plan : plans(target, byProfile, true)) {
+        invalidatePlans(plans(target, byProfile, false, true), false, release, reason, actor, now);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void invalidateField(UUID field, boolean release, String reason, UUID actor, Instant now) {
+        invalidatePlans(plans(field, false, true, true), true, release, reason, actor, now);
+    }
+
+    public boolean fieldInFlight(UUID field) {
+        return jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM flight_records r
+                    JOIN LATERAL (
+                        SELECT ticket_id, requirement_revision_no FROM flight_plan_versions
+                        WHERE record_id = r.id ORDER BY plan_version DESC LIMIT 1
+                    ) p ON true
+                    JOIN ticket_requirement_revisions rev ON rev.ticket_id = p.ticket_id
+                        AND rev.revision_no = p.requirement_revision_no
+                    WHERE r.status = 'IN_FLIGHT' AND rev.field_id = :field
+                )
+                """).param("field", field).query(Boolean.class).single();
+    }
+
+    private void invalidatePlans(
+            List<PlannedFlight> plans, boolean field, boolean release, String reason, UUID actor, Instant now) {
+        for (PlannedFlight plan : plans) {
             var changes = jdbc.sql("""
                     UPDATE flight_assessments
                     SET state = 'STALE', stale_at = :now, stale_reason_code = :reason, staled_by = :actor
@@ -79,12 +113,15 @@ public class FleetPlanImpact {
                     .query(UUID.class)
                     .list();
             boolean released = release && releaseReservations(plan, reason, now);
-            if (!changes.isEmpty()) {
+            if (field) revokeFieldApprovals(plan, reason, actor, now);
+            if (!changes.isEmpty() || field) {
                 notifyManager(
                         plan,
-                        changes.getFirst(),
+                        changes.isEmpty() ? null : changes.getFirst(),
                         "ASSESSMENT_STALE",
-                        "Đánh giá cần thực hiện lại sau khi dữ liệu drone thay đổi.",
+                        field
+                                ? "Cần đánh giá lại kế hoạch sau khi dữ liệu cánh đồng thay đổi."
+                                : "Đánh giá cần thực hiện lại sau khi dữ liệu drone thay đổi.",
                         now);
             }
             if (released) {
@@ -94,10 +131,28 @@ public class FleetPlanImpact {
         }
     }
 
-    private List<PlannedFlight> plans(UUID target, boolean byProfile, boolean lock) {
+    private void revokeFieldApprovals(PlannedFlight plan, String reason, UUID actor, Instant now) {
+        jdbc.sql("""
+                UPDATE flight_approvals SET revoked_at = :now, revoked_by = :actor, revocation_reason = :reason
+                WHERE record_id = :record AND plan_version = :version AND revoked_at IS NULL
+                """)
+                .param("now", Timestamp.from(now))
+                .param("actor", actor)
+                .param("reason", reason)
+                .param("record", plan.recordId())
+                .param("version", plan.planVersion())
+                .update();
+        jdbc.sql("""
+                UPDATE flight_records SET status = 'PLANNED'
+                WHERE id = :record AND status IN ('ASSESSED', 'APPROVED')
+                """).param("record", plan.recordId()).update();
+    }
+
+    private List<PlannedFlight> plans(UUID target, boolean byProfile, boolean byField, boolean lock) {
         return jdbc.sql(PLANS + (lock ? " FOR UPDATE OF r" : ""))
                 .param("target", target)
                 .param("byProfile", byProfile)
+                .param("byField", byField)
                 .query((rs, row) -> new PlannedFlight(
                         rs.getObject("record_id", UUID.class),
                         rs.getObject("ticket_id", UUID.class),

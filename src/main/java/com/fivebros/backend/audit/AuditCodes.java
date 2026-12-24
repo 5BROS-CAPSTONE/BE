@@ -15,7 +15,7 @@ public final class AuditCodes {
 
         public static final String ACCOUNT = "USER_ACCOUNT";
         public static final String CUSTOMER_PROFILE = "CUSTOMER_PROFILE";
-        public static final String FARM = "FARM";
+        public static final String FARM = "FARM"; // Historical audit events retain their original entity code.
         public static final String FIELD = "FIELD";
         public static final String UAV_PROFILE = "UAV_PROFILE";
         public static final String DRONE = "DRONE";
@@ -65,6 +65,7 @@ public final class AuditCodes {
         public static final String RESET_PASSWORD = "RESET_PASSWORD";
         public static final String ISSUE_ACTIVATION_LINK = "ISSUE_ACTIVATION_LINK";
         public static final String REPLACE_BOUNDARY = "REPLACE_BOUNDARY";
+        public static final String DEACTIVATE_FIELD = "DEACTIVATE_FIELD";
         /** Các bước xử lý phiếu dùng thẳng tên TicketDtos.Action (SUBMIT, ACCEPT, RESOLVE…). */
         public static final String COMMENT = "COMMENT";
 

@@ -38,9 +38,8 @@ class AuditIntegrationTest extends ApiIntegrationTest {
     AuditService audit;
 
     @AfterEach
-    void cleanFarms() {
+    void cleanFields() {
         jdbc.update("DELETE FROM public.fields");
-        jdbc.update("DELETE FROM public.farms");
     }
 
     @Test
@@ -186,35 +185,38 @@ class AuditIntegrationTest extends ApiIntegrationTest {
         UserAccount manager = users.saveAndFlush(new UserAccount(
                 "manager@example.test", "Manager", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
         String managerToken = login(manager);
-        JsonNode farm = read(send(post("/api/v1/farms"), managerToken, Map.of("name", "Trang trại A"))
-                .andExpect(status().isCreated())
-                .andReturn()
-                .getResponse()
-                .getContentAsString());
-        String farmId = farm.get("id").asString();
+        JsonNode field = read(createField(managerToken, "Cánh đồng A")
+                        .andExpect(status().isCreated())
+                        .andReturn()
+                        .getResponse()
+                        .getContentAsString())
+                .get("field");
+        String fieldId = field.get("id").asString();
         send(
-                        put("/api/v1/farms/" + farmId),
+                        put("/api/v1/fields/" + fieldId),
                         managerToken,
                         Map.of(
                                 "name",
-                                "Trang trại B",
+                                "Cánh đồng B",
                                 "version",
-                                farm.get("version").asLong()))
+                                field.get("version").asLong(),
+                                "reason",
+                                "Test update"))
                 .andExpect(status().isOk());
 
         String token = login(admin);
-        JsonNode farmEvents = read(list(token, "entityType=FARM&entityKey=" + farmId)
+        JsonNode fieldEvents = read(list(token, "entityType=FIELD&entityKey=" + fieldId)
                 .andReturn()
                 .getResponse()
                 .getContentAsString());
-        assertThat(actions(farmEvents)).containsExactly("UPDATE", "CREATE");
-        JsonNode update = farmEvents.get("items").get(0);
+        assertThat(actions(fieldEvents)).containsExactly("UPDATE", "CREATE");
+        JsonNode update = fieldEvents.get("items").get(0);
         assertThat(update.get("actorEmail").asString()).isEqualTo(manager.getEmail());
         assertThat(update.get("actorRoles").get(0).asString()).isEqualTo("MANAGER");
-        assertThat(update.get("before").get("name").asString()).isEqualTo("Trang trại A");
-        assertThat(update.get("after").get("name").asString()).isEqualTo("Trang trại B");
+        assertThat(update.get("before").get("name").asString()).isEqualTo("Cánh đồng A");
+        assertThat(update.get("after").get("name").asString()).isEqualTo("Cánh đồng B");
 
-        assertThat(actions(read(list(token, "search=manager@example&entityType=FARM")
+        assertThat(actions(read(list(token, "search=manager@example&entityType=FIELD")
                         .andReturn()
                         .getResponse()
                         .getContentAsString())))
@@ -238,7 +240,7 @@ class AuditIntegrationTest extends ApiIntegrationTest {
         UserAccount manager = users.saveAndFlush(new UserAccount(
                 "manager@example.test", "Manager", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
         String token = login(manager);
-        send(post("/api/v1/farms"), token, Map.of("name", "Trang trại A")).andExpect(status().isCreated());
+        createField(token, "Cánh đồng A").andExpect(status().isCreated());
         failedLogin(operator.getEmail(), "Wrong-Password-123");
 
         assertThat(actions(events(token, ""))).containsExactly("CREATE");
@@ -306,8 +308,7 @@ class AuditIntegrationTest extends ApiIntegrationTest {
     void theRoleAtTheTimeIsKeptAfterTheRoleChangesAndCanBeFiltered() throws Exception {
         UserAccount person = users.saveAndFlush(new UserAccount(
                 "person@example.test", "Person", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
-        send(post("/api/v1/farms"), login(person), Map.of("name", "Trang trại A"))
-                .andExpect(status().isCreated());
+        createField(login(person), "Cánh đồng A").andExpect(status().isCreated());
         String token = login(admin);
         send(put("/api/v1/users/" + person.getId() + "/roles"), token, Map.of("roles", List.of("TECHNICIAN")))
                 .andExpect(status().isOk());
@@ -324,7 +325,16 @@ class AuditIntegrationTest extends ApiIntegrationTest {
     @Test
     void deniedRequestsAreLoggedForAdminsOnly() throws Exception {
         String operatorToken = login(operator);
-        send(post("/api/v1/farms"), operatorToken, Map.of("name", "Không được phép"))
+        send(
+                        post("/api/v1/fields"),
+                        operatorToken,
+                        Map.of(
+                                "customerId",
+                                UUID.randomUUID(),
+                                "reason",
+                                "Denied test",
+                                "field",
+                                Map.of("name", "Không được phép", "declaredArea", 1)))
                 .andExpect(status().isForbidden());
 
         JsonNode denied = events(login(admin), "actionCode=ACCESS_DENIED");
@@ -332,7 +342,7 @@ class AuditIntegrationTest extends ApiIntegrationTest {
         JsonNode event = denied.get("items").get(0);
         assertThat(event.get("actorEmail").asString()).isEqualTo(operator.getEmail());
         assertThat(event.get("actorRole").asString()).isEqualTo("OPERATOR");
-        assertThat(event.get("entityKey").asString()).isEqualTo("POST /api/v1/farms");
+        assertThat(event.get("entityKey").asString()).isEqualTo("POST /api/v1/fields");
 
         UserAccount manager = users.saveAndFlush(new UserAccount(
                 "manager@example.test", "Manager", admin.getPasswordHash(), Set.of(Role.MANAGER), clock.instant()));
@@ -354,6 +364,25 @@ class AuditIntegrationTest extends ApiIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body(Map.of("email", email, "password", password))))
                 .andExpect(status().isUnauthorized());
+    }
+
+    private ResultActions createField(String managerToken, String name) throws Exception {
+        var customer = users.saveAndFlush(new UserAccount(
+                "audit-owner@example.test",
+                "Customer",
+                admin.getPasswordHash(),
+                Set.of(Role.CUSTOMER),
+                clock.instant()));
+        return send(
+                post("/api/v1/fields"),
+                managerToken,
+                Map.of(
+                        "customerId",
+                        customer.getId(),
+                        "reason",
+                        "Test field creation",
+                        "field",
+                        Map.of("name", name, "declaredArea", 1)));
     }
 
     private ResultActions send(MockHttpServletRequestBuilder request, String token, Object payload) throws Exception {

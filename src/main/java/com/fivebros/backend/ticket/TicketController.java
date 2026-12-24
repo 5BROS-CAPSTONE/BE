@@ -56,6 +56,13 @@ public class TicketController {
         return tickets.act(id, actorId(actor), command);
     }
 
+    @PostMapping("/{id}/field-execution")
+    @PreAuthorize("hasRole('MANAGER')")
+    public FieldExecution executeField(
+            @PathVariable UUID id, @Valid @RequestBody ExecuteField request, JwtAuthenticationToken actor) {
+        return tickets.executeField(id, actorId(actor), request);
+    }
+
     @GetMapping("/{id}/history")
     public List<Event> history(@PathVariable UUID id, JwtAuthenticationToken actor) {
         return tickets.history(id, actorId(actor), isCustomer(actor));

@@ -34,7 +34,6 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
 
     private UUID ticketId;
     private UUID customerId;
-    private UUID farmId;
     private UUID fieldId;
     private UUID missionType;
     private String customerToken;
@@ -68,10 +67,6 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
         }
         if (missionType != null) db.update("DELETE FROM public.mission_types WHERE id = ?", missionType);
         if (fieldId != null) db.update("DELETE FROM public.fields WHERE id = ?", fieldId);
-        if (farmId != null) {
-            db.update("DELETE FROM public.farm_assignments WHERE farm_id = ?", farmId);
-            db.update("DELETE FROM public.farms WHERE id = ?", farmId);
-        }
         if (customerId != null) db.update("DELETE FROM public.customer_profiles WHERE user_id = ?", customerId);
     }
 
@@ -80,7 +75,7 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
         JsonNode draft = setup("MISSION_REQUEST");
         long v = version(draft);
         action(customerToken, v, "SUBMIT", Map.of()).andExpect(status().isBadRequest());
-        prepareFarm();
+        prepareField();
         missionType = UUID.randomUUID();
         db.update("""
                 INSERT INTO public.mission_types
@@ -99,13 +94,13 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 version(underReview),
                 "REQUEST_INFORMATION",
                 "NEEDS_INFO",
-                Map.of("content", "Confirm the farm details"));
+                Map.of("content", "Confirm the field details"));
         JsonNode supplemented = done(
                 customerToken,
                 version(needsInfo),
                 "PROVIDE_INFORMATION",
                 "SUBMITTED",
-                Map.of("content", "Farm details confirmed"));
+                Map.of("content", "Field details confirmed"));
         v = version(done(managerToken, version(supplemented), "START_REVIEW", "UNDER_REVIEW", Map.of()));
         JsonNode accepted = done(managerToken, v, "ACCEPT", "IN_PROGRESS", Map.of());
         JsonNode proposal = done(
@@ -170,11 +165,11 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
-    void fieldUpdateRequiresPdfBeforeEditingAndCommentsDoNotChangeState() throws Exception {
+    void fieldAreaUpdateRequiresEvidenceBeforeSubmittingAndCommentsDoNotChangeState() throws Exception {
         JsonNode draft = setup("FIELD_REQUEST");
-        prepareFarm();
-        long v = version(saved(saveField(version(draft), false)));
-        saveField(v, true).andExpect(status().isBadRequest());
+        prepareField();
+        long v = version(saved(saveField(version(draft))));
+        action(customerToken, v, "SUBMIT", Map.of()).andExpect(status().isBadRequest());
         upload(v, "not a PDF").andExpect(status().isBadRequest());
         JsonNode upload = parse(upload(v, "%PDF-1.7\nExample\n%%EOF").andExpect(status().isCreated()));
         String documentId = upload.get("id").asString();
@@ -185,7 +180,7 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                         .param("version", Long.toString(v))
                         .header("Authorization", bearer(customerToken)))
                 .andExpect(status().isNoContent());
-        saveField(v, true).andExpect(status().isBadRequest());
+        action(customerToken, v, "SUBMIT", Map.of()).andExpect(status().isBadRequest());
         String big = "%PDF-1.7\n" + "x".repeat(1_100_000);
         try {
             // Admin đặt giới hạn tài liệu 1 MB (CFG-04).
@@ -197,11 +192,10 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
             upload(v, big).andExpect(status().isCreated());
             // Hạ giới hạn sau khi đã tải lên thì tài liệu cũ vẫn dùng được.
             db.update("UPDATE public.system_settings SET pdf_max_mb = 1");
-            v = version(saved(saveField(v, true)));
+            v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
         } finally {
             db.update("UPDATE public.system_settings SET pdf_max_mb = 20");
         }
-        v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
         mvc.perform(post(path() + "/comments")
                         .header("Authorization", bearer(customerToken))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -223,15 +217,7 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                         "reason",
                         "Name clarification",
                         "field",
-                        Map.of(
-                                "farmId",
-                                farmId,
-                                "action",
-                                "UPDATE",
-                                "targetFieldId",
-                                fieldId,
-                                "name",
-                                "Revised name"))));
+                        Map.of("action", "UPDATE", "targetFieldId", fieldId, "name", "Revised name"))));
         mvc.perform(get(path()).header("Authorization", bearer(customerToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.field.name").value("Updated field"))
@@ -281,10 +267,9 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
     @Test
     void handedOverTicketIsProcessedByTheNewManagerAndCustomerRepliesReturnToTheAcceptingOne() throws Exception {
         JsonNode draft = setup("FIELD_REQUEST");
-        prepareFarm();
-        long v = version(saved(saveField(version(draft), false)));
+        prepareField();
+        long v = version(saved(saveField(version(draft))));
         upload(v, "%PDF-1.7\nExample\n%%EOF").andExpect(status().isCreated());
-        v = version(saved(saveField(v, true)));
         v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
         v = version(done(managerToken, v, "START_REVIEW", "UNDER_REVIEW", Map.of()));
         v = version(done(managerToken, v, "ACCEPT", "IN_PROGRESS", Map.of()));
@@ -340,23 +325,14 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 new UserAccount(email, "S8 user", admin.getPasswordHash(), Set.of(role), clock.instant()));
     }
 
-    private void prepareFarm() {
-        farmId = UUID.randomUUID();
+    private void prepareField() {
         fieldId = UUID.randomUUID();
         db.update("""
-                INSERT INTO public.farms (id, name, created_by, updated_by, created_at, updated_at)
-                VALUES (?, 'Farm', ?, ?, now(), now())
-                """, farmId, managerId, managerId);
-        db.update("""
-                INSERT INTO public.farm_assignments (id, farm_id, customer_id, assigned_by, assigned_at, reason)
-                VALUES (?, ?, ?, ?, now(), 'Test assignment')
-                """, UUID.randomUUID(), farmId, customerId, managerId);
-        db.update("""
                 INSERT INTO public.fields
-                    (id, farm_id, name, boundary_source, declared_area_m2, area_source,
+                    (id, customer_id, name, boundary_source, declared_area_m2, area_source,
                      created_by, updated_by, created_at, updated_at, verified_at)
                 VALUES (?, ?, 'Field', 'NONE', 100, 'MANUAL', ?, ?, now(), now(), now())
-                """, fieldId, farmId, managerId, managerId);
+                """, fieldId, customerId, managerId, managerId);
     }
 
     private ResultActions saveMission(long version, Map<String, Object> parameters) throws Exception {
@@ -377,11 +353,11 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 parameters);
     }
 
-    private ResultActions saveField(long version, boolean edit) throws Exception {
-        Map<String, Object> field =
-                new LinkedHashMap<>(Map.of("action", "UPDATE", "farmId", farmId, "targetFieldId", fieldId));
-        if (edit) field.put("name", "Updated field");
-        return draft(version, "field", field);
+    private ResultActions saveField(long version) throws Exception {
+        return draft(
+                version,
+                "field",
+                Map.of("action", "UPDATE", "targetFieldId", fieldId, "name", "Updated field", "declaredAreaM2", 200));
     }
 
     private ResultActions draft(long version, String type, Map<String, Object> details) throws Exception {

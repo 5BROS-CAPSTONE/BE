@@ -10,6 +10,4 @@ import org.springframework.validation.annotation.Validated;
 @Validated
 @ConfigurationProperties("app.area")
 public record AreaProperties(
-        @DefaultValue("2000") @Min(3) @Max(100000) int maxVertices,
-        @DefaultValue("5242880") @Min(1) @Max(52428800) int maxKmlBytes,
-        @DefaultValue("100") @Min(1) @Max(1000) int maxKmlFeatures) {}
+        @DefaultValue("2000") @Min(3) @Max(100000) int maxVertices) {}

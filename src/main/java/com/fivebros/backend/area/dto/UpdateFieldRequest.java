@@ -25,4 +25,7 @@ public record UpdateFieldRequest(
         BigDecimal declaredArea,
 
         AreaUnit areaUnit,
-        @NotNull @Min(0) Long version) {}
+        @NotNull @Min(0) Long version,
+        @Size(max = 2000) String address,
+        @Size(max = 2000) String reason,
+        Boolean useDeclaredArea) {}

@@ -1,5 +1,6 @@
 package com.fivebros.backend.ticket;
 
+import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
@@ -21,6 +22,8 @@ import com.fivebros.backend.ticket.dto.TicketDtos.FieldView;
 
 @Repository
 class TicketData {
+    static final long S7_DOCUMENT_LIMIT_BYTES = 10_000_000;
+    static final int S7_DOCUMENT_LIMIT_COUNT = 10;
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
@@ -37,22 +40,24 @@ class TicketData {
                 """, customer);
     }
 
-    boolean assignedToFarm(UUID customer, UUID farm) {
-        return exists("""
-                SELECT EXISTS (SELECT 1 FROM public.farm_assignments
-                    WHERE customer_id = ? AND farm_id = ? AND ended_at IS NULL)
-                """, customer, farm);
+    boolean eligibleField(UUID id, UUID customer) {
+        return ownedActiveField(id, customer).isPresent();
     }
 
-    boolean eligibleField(UUID id, UUID customer, UUID farm, boolean verified) {
-        return exists("""
-                SELECT EXISTS (
-                    SELECT 1 FROM public.fields f JOIN public.farm_assignments a ON a.farm_id = f.farm_id
-                    WHERE f.id = ? AND a.customer_id = ? AND a.ended_at IS NULL AND f.deactivated_at IS NULL
-                      AND (CAST(? AS uuid) IS NULL OR f.farm_id = ?)
-                      AND (NOT ? OR f.verified_at IS NOT NULL)
-                )
-                """, id, customer, farm, farm, verified);
+    record CustomerFieldGeometry(String boundary, BigDecimal declaredAreaM2) {}
+
+    Optional<CustomerFieldGeometry> ownedActiveField(UUID field, UUID customer) {
+        return db
+                .query(
+                        """
+                SELECT boundary_geojson, declared_area_m2 FROM public.fields
+                WHERE id = ? AND customer_id = ? AND deactivated_at IS NULL
+                """,
+                        (rs, row) -> new CustomerFieldGeometry(rs.getString(1), rs.getBigDecimal(2)),
+                        field,
+                        customer)
+                .stream()
+                .findFirst();
     }
 
     boolean activeManager(UUID id) {
@@ -69,7 +74,26 @@ class TicketData {
                 SELECT EXISTS (SELECT 1 FROM public.flight_records WHERE ticket_id = ? AND status <> 'CANCELLED')
                     OR EXISTS (SELECT 1 FROM public.field_requests WHERE ticket_id = ?
                         AND (verified_at IS NOT NULL OR created_field_id IS NOT NULL))
-                """, ticket, ticket);
+                    OR EXISTS (SELECT 1 FROM public.ticket_events WHERE ticket_id = ?
+                        AND event_type = 'FIELD_EXECUTED')
+                """, ticket, ticket, ticket);
+    }
+
+    long fieldExecutionCycle(UUID ticket) {
+        return db.queryForObject("""
+                SELECT count(*) FROM public.ticket_events WHERE ticket_id = ? AND event_type = 'RESOLVE'
+                """, Long.class, ticket);
+    }
+
+    boolean fieldExecuted(UUID ticket, long cycle) {
+        return exists("""
+                SELECT EXISTS (SELECT 1 FROM public.ticket_events WHERE ticket_id = ?
+                    AND event_type = 'FIELD_EXECUTED' AND payload->>'cycle' = ?)
+                """, ticket, String.valueOf(cycle));
+    }
+
+    void linkCreatedField(UUID ticket, UUID field) {
+        db.update("UPDATE public.field_requests SET created_field_id = ? WHERE ticket_id = ?", field, ticket);
     }
 
     Optional<JsonNode> missionSchema(UUID id) {
@@ -79,42 +103,39 @@ class TicketData {
                 .findFirst();
     }
 
-    /** Dung lượng đã kiểm lúc tải lên; Admin hạ giới hạn sau đó thì tài liệu cũ vẫn hợp lệ. */
-    boolean hasUploadedPdf(UUID ticket, UUID customer) {
-        return exists("""
-                SELECT EXISTS (
-                    SELECT 1 FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
-                    WHERE m.ticket_id = ? AND m.author_id = ? AND a.mime_type = 'application/pdf'
-                      AND a.size_bytes > 0
-                      AND NOT EXISTS (
-                          SELECT 1 FROM public.ticket_events e WHERE e.ticket_id = m.ticket_id
-                              AND e.event_type = 'FIELD_DOCUMENT_REMOVED' AND e.payload->>'attachmentId' = a.id::text
-                      )
-                )
-                """, ticket, customer);
+    int landDocumentCount(UUID ticket, UUID customer) {
+        return db.queryForObject("""
+                SELECT count(*) FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
+                WHERE m.ticket_id = ? AND m.author_id = ?
+                  AND a.mime_type IN ('application/pdf', 'image/jpeg', 'image/png')
+                  AND a.size_bytes > 0 AND a.size_bytes <= ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM public.ticket_events e WHERE e.ticket_id = m.ticket_id
+                      AND e.event_type = 'FIELD_DOCUMENT_REMOVED' AND e.payload->>'attachmentId' = a.id::text
+                  )
+                """, Integer.class, ticket, customer, S7_DOCUMENT_LIMIT_BYTES);
     }
 
     Optional<FieldView> field(UUID ticket) {
         return db
                 .query(
                         """
-                SELECT action, farm_id, target_field_id, proposed_name, proposed_address,
+                SELECT action, target_field_id, proposed_name, proposed_address,
                        proposed_boundary_geojson::text, proposed_area_m2, created_field_id, deactivation_reason
                 FROM public.field_requests WHERE ticket_id = ?
                 """,
                         (rs, row) -> {
                             String action = rs.getString(1);
-                            String boundary = rs.getString(6);
+                            String boundary = rs.getString(5);
                             return new FieldView(
                                     action == null ? null : FieldAction.valueOf(action),
                                     rs.getObject(2, UUID.class),
-                                    rs.getObject(3, UUID.class),
+                                    rs.getString(3),
                                     rs.getString(4),
-                                    rs.getString(5),
                                     boundary == null ? null : json.readTree(boundary),
-                                    rs.getBigDecimal(7),
-                                    rs.getObject(8, UUID.class),
-                                    rs.getString(9));
+                                    rs.getBigDecimal(6),
+                                    rs.getObject(7, UUID.class),
+                                    rs.getString(8));
                         },
                         ticket)
                 .stream()
@@ -126,35 +147,47 @@ class TicketData {
         db.update(
                 """
                 INSERT INTO public.field_requests (
-                    ticket_id, farm_id, action, target_field_id, proposed_name, proposed_address,
+                    ticket_id, action, target_field_id, proposed_name, proposed_address,
                     proposed_boundary_geojson, proposed_area_m2, deactivation_reason
-                ) VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?)
                 ON CONFLICT (ticket_id) DO UPDATE SET
-                    farm_id = EXCLUDED.farm_id, action = EXCLUDED.action, target_field_id = EXCLUDED.target_field_id,
+                    action = EXCLUDED.action, target_field_id = EXCLUDED.target_field_id,
                     proposed_name = COALESCE(EXCLUDED.proposed_name, field_requests.proposed_name),
                     proposed_address = COALESCE(EXCLUDED.proposed_address, field_requests.proposed_address),
-                    proposed_boundary_geojson = COALESCE(EXCLUDED.proposed_boundary_geojson, field_requests.proposed_boundary_geojson),
+                    proposed_boundary_geojson = CASE WHEN EXCLUDED.proposed_area_m2 IS NOT NULL THEN EXCLUDED.proposed_boundary_geojson
+                        ELSE COALESCE(EXCLUDED.proposed_boundary_geojson, field_requests.proposed_boundary_geojson) END,
                     proposed_area_m2 = COALESCE(EXCLUDED.proposed_area_m2, field_requests.proposed_area_m2),
                     deactivation_reason = COALESCE(EXCLUDED.deactivation_reason, field_requests.deactivation_reason)
                 """,
                 id,
-                input.farmId(),
                 input.action().name(),
                 input.targetFieldId(),
                 input.name(),
                 input.address(),
                 boundary,
-                preview == null ? null : preview.computedAreaM2(),
+                preview == null ? input.declaredAreaM2() : preview.computedAreaM2(),
                 input.deactivationReason());
     }
 
     UUID event(Ticket ticket, UUID actor, UUID recipient, String type, String reason, JsonNode details, Instant time) {
+        return event(ticket, actor, recipient, type, reason, details, time, true);
+    }
+
+    UUID event(
+            Ticket ticket,
+            UUID actor,
+            UUID recipient,
+            String type,
+            String reason,
+            JsonNode details,
+            Instant time,
+            boolean customerVisible) {
         UUID id = UUID.randomUUID();
         db.update(
                 """
                 INSERT INTO public.ticket_events
                     (id, ticket_id, actor_id, recipient_id, event_type, reason, payload, occurred_at, customer_visible)
-                VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, true)
+                VALUES (?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?)
                 """,
                 id,
                 ticket.id,
@@ -163,7 +196,8 @@ class TicketData {
                 type,
                 reason,
                 json.writeValueAsString(details),
-                Timestamp.from(time));
+                Timestamp.from(time),
+                customerVisible);
         return id;
     }
 
@@ -238,7 +272,7 @@ class TicketData {
                 customer);
     }
 
-    void addAttachment(UUID ticket, UUID actor, Attachment attachment) {
+    void addAttachment(UUID ticket, UUID actor, Attachment attachment, String mediaType, String storageKey) {
         UUID message = UUID.randomUUID();
         db.update("""
                 INSERT INTO public.ticket_messages (id, ticket_id, author_id, author_kind, visibility, body, created_at)
@@ -247,12 +281,13 @@ class TicketData {
         db.update(
                 """
                 INSERT INTO public.ticket_attachments (id, message_id, storage_key, file_name, mime_type, size_bytes, uploaded_at)
-                VALUES (?, ?, ?, ?, 'application/pdf', ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
                 attachment.id(),
                 message,
-                attachment.id() + ".pdf",
+                storageKey,
                 attachment.fileName(),
+                mediaType,
                 attachment.sizeBytes(),
                 Timestamp.from(attachment.uploadedAt()));
     }
@@ -266,7 +301,8 @@ class TicketData {
                 )
                 FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
                 WHERE m.ticket_id = ? AND (NOT ? OR m.visibility = 'CUSTOMER_VISIBLE')
-                  AND (CAST(? AS uuid) IS NULL OR a.id = ?) AND a.mime_type = 'application/pdf'
+                  AND (CAST(? AS uuid) IS NULL OR a.id = ?)
+                  AND a.mime_type IN ('application/pdf', 'image/jpeg', 'image/png')
                 ORDER BY a.uploaded_at, a.id
                 """,
                 (rs, row) -> new Attachment(
@@ -279,6 +315,11 @@ class TicketData {
                 customer,
                 id,
                 id);
+    }
+
+    String attachmentMime(UUID attachment) {
+        return db.queryForObject(
+                "SELECT mime_type FROM public.ticket_attachments WHERE id = ?", String.class, attachment);
     }
 
     private boolean exists(String sql, Object... values) {

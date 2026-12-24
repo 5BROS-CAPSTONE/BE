@@ -10,7 +10,7 @@ import com.fivebros.backend.area.Field;
 
 public record FieldResponse(
         UUID id,
-        UUID farmId,
+        UUID customerId,
         String name,
         String description,
         Double referenceLatitude,
@@ -31,7 +31,7 @@ public record FieldResponse(
     public static FieldResponse from(Field field, PolygonGeometry boundary) {
         return new FieldResponse(
                 field.getId(),
-                field.getFarmId(),
+                field.getCustomerId(),
                 field.getName(),
                 field.getDescription(),
                 field.getReferenceLatitude(),

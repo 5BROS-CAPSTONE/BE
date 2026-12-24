@@ -33,7 +33,7 @@ public class TicketAttachmentController {
         this.attachments = attachments;
     }
 
-    @PostMapping(consumes = MediaType.APPLICATION_PDF_VALUE)
+    @PostMapping(consumes = {MediaType.APPLICATION_PDF_VALUE, MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE})
     @ResponseStatus(HttpStatus.CREATED)
     @PreAuthorize("hasRole('CUSTOMER')")
     public Attachment upload(
@@ -43,7 +43,13 @@ public class TicketAttachmentController {
             JwtAuthenticationToken actor,
             HttpServletRequest request)
             throws IOException {
-        return attachments.upload(id, actorId(actor), version, fileName, request.getInputStream());
+        return attachments.upload(
+                id,
+                actorId(actor),
+                version,
+                fileName,
+                MediaType.parseMediaType(request.getContentType()),
+                request.getInputStream());
     }
 
     @GetMapping
@@ -60,7 +66,7 @@ public class TicketAttachmentController {
                 .build()
                 .toString();
         return ResponseEntity.ok()
-                .contentType(MediaType.APPLICATION_PDF)
+                .contentType(file.mediaType())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition)
                 .header("X-Content-Type-Options", "nosniff")
                 .body(file.resource());

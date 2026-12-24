@@ -20,6 +20,9 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.node.ObjectNode;
 
+import com.fivebros.backend.area.AreaService;
+import com.fivebros.backend.area.dto.CustomerFieldDtos.CustomerField;
+import com.fivebros.backend.area.dto.PolygonGeometry;
 import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.error.ApiException;
@@ -34,6 +37,7 @@ class TicketService {
     private final ObjectMapper json;
     private final Clock clock;
     private final AuditService audit;
+    private final AreaService areas;
     private final TicketAccessService access;
 
     TicketService(
@@ -44,6 +48,7 @@ class TicketService {
             ObjectMapper json,
             Clock clock,
             AuditService audit,
+            AreaService areas,
             TicketAccessService access) {
         this.tickets = tickets;
         this.revisions = revisions;
@@ -52,6 +57,7 @@ class TicketService {
         this.json = json;
         this.clock = clock;
         this.audit = audit;
+        this.areas = areas;
         this.access = access;
     }
 
@@ -245,6 +251,95 @@ class TicketService {
         return summary(ticket);
     }
 
+    @Transactional
+    public FieldExecution executeField(UUID id, UUID actor, ExecuteField request) {
+        Ticket ticket = locked(id, actor, request.version());
+        requireKind(ticket, Kind.FIELD_REQUEST);
+        access.requireProcess(actor, ticket);
+        requireStatus(ticket, IN_PROGRESS);
+        if (ticket.acceptedAt == null || ticket.customerId == null)
+            throw conflict("Accept the customer's field ticket first");
+        FieldView proposal = data.field(id).orElseThrow(() -> invalid("Field request details are required"));
+        if (proposal.action() == null) throw invalid("A field action is required");
+        long cycle = data.fieldExecutionCycle(id);
+        if (data.fieldExecuted(id, cycle)) throw conflict("Field work has already been executed for this resolution");
+        CustomerField affected = executeFieldProposal(ticket, actor, request.fieldVersion(), proposal, cycle);
+        Instant now = now();
+        touch(ticket, actor, now);
+        tickets.flush();
+        data.event(
+                ticket,
+                actor,
+                null,
+                "FIELD_EXECUTED",
+                null,
+                json.createObjectNode()
+                        .put("fieldId", affected.field().id().toString())
+                        .put("fieldVersion", affected.field().version())
+                        .put("action", proposal.action().name())
+                        .put("cycle", cycle),
+                now,
+                false);
+        return new FieldExecution(affected, ticket.version);
+    }
+
+    private CustomerField executeFieldProposal(
+            Ticket ticket, UUID actor, Long fieldVersion, FieldView proposal, long cycle) {
+        var boundary =
+                proposal.boundary() == null ? null : json.treeToValue(proposal.boundary(), PolygonGeometry.class);
+        if (proposal.action() == FieldAction.ADD) {
+            if (proposal.createdFieldId() != null) {
+                return areas.updateFromTicket(
+                        actor,
+                        ticket.id,
+                        ticket.customerId,
+                        proposal.createdFieldId(),
+                        fieldVersion,
+                        proposal.name(),
+                        proposal.address(),
+                        boundary,
+                        proposal.areaM2());
+            }
+            CustomerField created = areas.createFromTicket(
+                    actor,
+                    ticket.id,
+                    ticket.customerId,
+                    proposal.name(),
+                    proposal.address(),
+                    boundary,
+                    proposal.areaM2());
+            data.linkCreatedField(ticket.id, created.field().id());
+            return created;
+        }
+        UUID field = proposal.targetFieldId();
+        if (field == null) throw invalid("A target field is required");
+        boolean earlierDeactivation =
+                proposal.action() == FieldAction.DEACTIVATE && cycle > 0 && data.fieldExecuted(ticket.id, cycle - 1);
+        if (!earlierDeactivation && !data.eligibleField(field, ticket.customerId)) {
+            throw invalid("The selected field must be active and belong to this customer");
+        }
+        if (proposal.action() == FieldAction.DEACTIVATE) {
+            return areas.deactivateFromTicket(
+                    actor,
+                    ticket.id,
+                    ticket.customerId,
+                    field,
+                    fieldVersion,
+                    proposal.deactivationReason(),
+                    earlierDeactivation);
+        }
+        return areas.updateFromTicket(
+                actor,
+                ticket.id,
+                ticket.customerId,
+                field,
+                fieldVersion,
+                proposal.name(),
+                proposal.address(),
+                boundary,
+                proposal.areaM2());
+    }
+
     private void startReview(Ticket ticket, UUID actor) {
         access.requireProcess(actor, ticket);
         requireStatus(ticket, SUBMITTED);
@@ -268,6 +363,9 @@ class TicketService {
     private void proposeChange(Ticket ticket, UUID actor, Command command, ObjectNode event, Instant now) {
         access.requireProcess(actor, ticket);
         requireStatus(ticket, IN_PROGRESS);
+        if (!isMission(ticket) && data.fieldExecuted(ticket.id, data.fieldExecutionCycle(ticket.id))) {
+            throw conflict("Field work has already been executed for this resolution");
+        }
         requireText(command.reason(), "Explain the proposed change");
         TicketRequirementRevision revision;
         if (isMission(ticket)) {
@@ -315,6 +413,11 @@ class TicketService {
         requireStatus(ticket, IN_PROGRESS);
         requireText(command.content(), "Enter the result to share with the customer");
         if (command.outcome() == null) throw invalid("A resolution outcome is required");
+        if (!isMission(ticket)
+                && command.outcome() == Outcome.COMPLETED
+                && !data.fieldExecuted(ticket.id, data.fieldExecutionCycle(ticket.id))) {
+            throw conflict("Execute the field work before resolving the ticket as completed");
+        }
         if (command.outcome() != Outcome.COMPLETED) requireText(command.reason(), "Explain why work is ending");
         ticket.resolutionOutcome = command.outcome().name();
         ticket.resolutionReason = command.reason();
