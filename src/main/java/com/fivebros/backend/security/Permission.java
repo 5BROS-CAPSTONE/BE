@@ -11,6 +11,7 @@ public enum Permission {
     UAV_PROFILE_READ("uav-profile:read"),
     UAV_PROFILE_CREATE("uav-profile:create"),
     UAV_PROFILE_UPDATE("uav-profile:update"),
+    UAV_PROFILE_RETIRE("uav-profile:retire"),
     DRONE_READ("drone:read"),
     DRONE_CREATE("drone:create"),
     DRONE_UPDATE("drone:update"),

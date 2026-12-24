@@ -64,6 +64,7 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
                         "operating-config:update",
                         "uav-profile:create",
                         "uav-profile:read",
+                        "uav-profile:retire",
                         "uav-profile:update"));
         assertPermissions(
                 login(account(Role.TECHNICIAN)),
@@ -75,6 +76,7 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
                         "operating-config:read",
                         "uav-profile:create",
                         "uav-profile:read",
+                        "uav-profile:retire",
                         "uav-profile:update"));
     }
 

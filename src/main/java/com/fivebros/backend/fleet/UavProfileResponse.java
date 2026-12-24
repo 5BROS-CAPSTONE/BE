@@ -20,8 +20,15 @@ public record UavProfileResponse(
         UUID updatedBy,
         Instant createdAt,
         Instant updatedAt,
-        long version) {
+        long version,
+        int versionNo,
+        boolean active,
+        Long activeDroneCount) {
     static UavProfileResponse from(UavProfile profile) {
+        return from(profile, null);
+    }
+
+    static UavProfileResponse from(UavProfile profile, Long activeDroneCount) {
         // Drone.profile may be a lazy proxy; read fields from the initialized implementation.
         profile = org.hibernate.Hibernate.unproxy(profile, UavProfile.class);
         UavProfileVersion version = org.hibernate.Hibernate.unproxy(profile.currentVersion, UavProfileVersion.class);
@@ -40,6 +47,9 @@ public record UavProfileResponse(
                 profile.updatedBy,
                 profile.createdAt,
                 profile.updatedAt,
-                profile.version);
+                profile.version,
+                version.versionNo,
+                profile.deactivatedAt == null,
+                activeDroneCount);
     }
 }

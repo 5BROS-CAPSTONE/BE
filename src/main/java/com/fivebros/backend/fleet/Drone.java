@@ -24,18 +24,27 @@ public class Drone extends FleetRecord {
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
-    DroneStatus status = DroneStatus.AVAILABLE;
+    DroneStatus status = DroneStatus.UNAVAILABLE;
+
+    String unavailableReasonCode;
+    String unavailableReasonDetail;
+    Instant statusChangedAt;
+    Instant retiredAt;
+    UUID retiredBy;
+    String retirementReason;
 
     protected Drone() {}
 
     Drone(UUID actor, Instant now, DroneRequest request, UavProfile profile) {
         super(actor, now);
+        serial = request.serial().strip();
+        serialKey = serial.toLowerCase(Locale.ROOT);
+        unavailableReasonCode = "NO_BATTERIES";
+        statusChangedAt = now;
         update(request, profile, actor, now);
     }
 
     void update(DroneRequest request, UavProfile profile, UUID actor, Instant now) {
-        serial = request.serial().strip();
-        serialKey = serial.toLowerCase(Locale.ROOT);
         name = request.name().strip();
         uavProfile = profile;
         touch(actor, now);

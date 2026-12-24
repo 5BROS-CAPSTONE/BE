@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.Locale;
 import java.util.Set;
 
+import jakarta.persistence.EntityManager;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,7 +31,7 @@ public class AuditCoverage {
     private static final ThreadLocal<Boolean> RECORDED = ThreadLocal.withInitial(() -> false);
 
     @Bean
-    OncePerRequestFilter auditCoverageFilter() {
+    OncePerRequestFilter auditCoverageFilter(EntityManager entityManager) {
         return new OncePerRequestFilter() {
             @Override
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
@@ -38,10 +39,14 @@ public class AuditCoverage {
                 RECORDED.set(false);
                 chain.doFilter(request, response);
                 boolean succeeded = response.getStatus() >= 200 && response.getStatus() < 300;
-                if (succeeded
+                boolean needsAudit = succeeded
                         && !READ_ONLY_METHODS.contains(request.getMethod())
-                        && !NOT_AUDITED.contains(request.getRequestURI())
-                        && !RECORDED.get()) {
+                        && !NOT_AUDITED.contains(request.getRequestURI());
+                if (needsAudit && !RECORDED.get() && entityManager.isJoinedToTransaction()) {
+                    // MockMvc can join a fixture transaction that rolls back only after the test.
+                    entityManager.flush();
+                }
+                if (needsAudit && !RECORDED.get()) {
                     throw new AssertionError(request.getMethod() + " " + request.getRequestURI()
                             + " đổi dữ liệu nhưng không ghi audit_events. Gọi AuditService trong service của API này.");
                 }

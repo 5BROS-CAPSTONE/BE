@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import java.time.LocalDate;
 import java.util.*;
 
 import org.junit.jupiter.api.AfterEach;
@@ -32,18 +33,24 @@ class FleetIntegrationTest extends ApiIntegrationTest {
 
     @AfterEach
     void cleanFleet() {
+        jdbc.update("DELETE FROM drone_status_events");
+        jdbc.update("DELETE FROM drone_maintenance_parts");
+        jdbc.update("DELETE FROM drone_maintenance_periods");
+        jdbc.update("DELETE FROM drone_battery_installations");
+        jdbc.update("DELETE FROM batteries");
         drones.deleteAllInBatch();
         jdbc.update("UPDATE public.uav_profiles SET current_version_id = NULL");
         profiles.deleteAll();
     }
 
     @Test
-    void expertCreatesSharedProfileAndTechnicianRegistersAndUpdatesPhysicalDrones() throws Exception {
-        UserAccount expert = actor(Role.EXPERT);
-        String expertToken = login(expert);
-        JsonNode profile = createProfile(expertToken, profile("Agras T25"));
+    void technicianCreatesSharedProfileAndRegistersAndUpdatesPhysicalDrones() throws Exception {
+        UserAccount technician = actor(Role.TECHNICIAN);
+        String techToken = login(technician);
+        JsonNode profile = createProfile(techToken, profile("Agras T25"));
         String profileId = profile.get("id").asString();
-        assertThat(profile.get("createdBy").asString()).isEqualTo(expert.getId().toString());
+        assertThat(profile.get("createdBy").asString())
+                .isEqualTo(technician.getId().toString());
         assertThat(profile.get("manufacturer").asString()).isEqualTo("DJI");
         assertThat(profile.get("specifications").get("batteryCapacityAh").asDouble())
                 .isEqualTo(15.5);
@@ -52,8 +59,6 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         assertThat(profile.get("capabilities").get(0).asString()).isEqualTo("SPRAYING");
         assertThat(profile.get("dataStatus").asString()).isEqualTo("UNVERIFIED");
 
-        UserAccount technician = actor(Role.TECHNICIAN);
-        String techToken = login(technician);
         JsonNode first = createDrone(techToken, " T25-001 ", " Drone 1 ", profileId);
         JsonNode second = createDrone(techToken, "T25-002", "Drone 2", profileId);
         String firstId = first.get("id").asString();
@@ -63,22 +68,29 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                 .isEqualTo(technician.getId().toString());
         assertThat(second.get("uavProfile").get("id").asString()).isEqualTo(profileId);
         assertThat(first.get("batteryInstallation").get("integrated").asBoolean())
-                .isFalse();
-        assertThat(first.get("batteryInstallation").get("batteryIds").isNull()).isTrue();
+                .isTrue();
+        assertThat(first.get("batteryInstallation").get("batteryIds").size()).isZero();
 
-        Map<String, Object> updatedProfile = profile("Agras T25 revised");
+        Map<String, Object> updatedProfile = profile("Agras T25");
+        updatedProfile.put("changeReason", "Updated datasheet");
         updatedProfile.put("version", 0);
-        putBody(expertToken, "/uav-profiles/" + profileId, updatedProfile)
+        putBody(techToken, "/uav-profiles/" + profileId, updatedProfile)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.version").value(1));
         getBody(techToken, "/drones/" + firstId)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.uavProfile.modelName").value("Agras T25 revised"));
+                .andExpect(jsonPath("$.uavProfile.versionNo").value(2));
         getBody(techToken, "/drones/" + second.get("id").asString())
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.uavProfile.modelName").value("Agras T25 revised"));
+                .andExpect(jsonPath("$.uavProfile.versionNo").value(2));
 
-        JsonNode newProfile = createProfile(expertToken, profile("Agras T50"));
+        getBody(techToken, "/uav-profiles/" + profileId + "/versions/1")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.current").value(false));
+        getBody(techToken, "/uav-profiles/" + profileId + "/versions/2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.changeReason").value("Updated datasheet"));
+        JsonNode newProfile = createProfile(techToken, profile("Agras T50"));
         putBody(
                         techToken,
                         "/drones/" + firstId,
@@ -99,31 +111,52 @@ class FleetIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
+    void recordsTheProfileCreatorWithoutAcceptingAnApprovalFromTheClient() throws Exception {
+        UserAccount technician = actor(Role.TECHNICIAN);
+        String techToken = login(technician);
+        String adminToken = login(admin);
+        var request = profile("Agras S1 profile creator");
+        request.put("dataStatus", "VERIFIED");
+        request.put("sourceRecordedBy", "Client supplied reviewer");
+
+        JsonNode profile = createProfile(techToken, request);
+        String profileId = profile.get("id").asString();
+        String creator = technician.getId().toString();
+        assertThat(profile.get("createdBy").asString()).isEqualTo(creator);
+        assertThat(profile.get("dataStatus").asString()).isEqualTo("UNVERIFIED");
+        assertThat(profile.get("sourceRecordedBy").isNull()).isTrue();
+
+        JsonNode drone = createDrone(adminToken, "S1-CREATOR", "S1 drone", profileId);
+        assertThat(drone.get("createdBy").asString()).isEqualTo(admin.getId().toString());
+        assertThat(drone.get("uavProfile").get("createdBy").asString()).isEqualTo(creator);
+
+        request.put("version", 0);
+        putBody(adminToken, "/uav-profiles/" + profileId, request)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.dataStatus").value("UNVERIFIED"))
+                .andExpect(jsonPath("$.createdBy").value(creator));
+        getBody(techToken, "/uav-profiles/" + profileId + "/versions/2")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdBy").value(admin.getId().toString()))
+                .andExpect(jsonPath("$.sourceRecordedBy").isEmpty());
+    }
+
+    @Test
     void missingDatasheetValuesStayNullAndOptionalMetadataCanBeCleared() throws Exception {
         String token = login(admin);
         Map<String, Object> payload = profile("Agras T55");
-        payload.put(
-                "specifications",
-                Map.of(
-                        "batteryCount",
-                        1,
-                        "maxTakeoffWeightKg",
-                        95,
-                        "maxPayloadKg",
-                        50,
-                        "minOperatingTemperatureC",
-                        -10,
-                        "maxOperatingTemperatureC",
-                        40));
+        var specifications = specifications(payload);
+        specifications.remove("batteryEnergyWh");
+        specifications.put("minOperatingTemperatureC", -10);
+        payload.put("specifications", specifications);
         payload.put("dataStatus", "DATASHEET_INCOMPLETE");
-        payload.put("notes", "Khối lượng rỗng và thời gian bay: datasheet không có");
         JsonNode profile = createProfile(token, payload);
         String id = profile.get("id").asString();
         getBody(token, "/uav-profiles/" + id)
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.specifications.emptyWeightKg").isEmpty())
+                .andExpect(jsonPath("$.specifications.emptyWeightKg").value(25.4))
                 .andExpect(jsonPath("$.specifications.batteryEnergyWh").isEmpty())
-                .andExpect(jsonPath("$.specifications.maxFlightTimeMinutes").isEmpty())
+                .andExpect(jsonPath("$.specifications.maxFlightTimeMinutes").value(14.5))
                 .andExpect(jsonPath("$.specifications.minOperatingTemperatureC").value(-10))
                 .andExpect(jsonPath("$.dataStatus").value("DATASHEET_INCOMPLETE"));
         payload.put("version", 0);
@@ -155,9 +188,17 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                 Map.of("maxPayloadKg", 20));
         for (Map<String, Object> specs : invalidSpecs) {
             Map<String, Object> request = profile("Invalid");
-            request.put("specifications", specs);
+            var merged = specifications(request);
+            merged.putAll(specs);
+            if (!specs.containsKey("batteryCount")) merged.remove("batteryCount");
+            request.put("specifications", merged);
             postBody(token, "/uav-profiles", request).andExpect(status().isBadRequest());
         }
+        Map<String, Object> missing = profile("Missing");
+        var missingSpecs = specifications(missing);
+        missingSpecs.remove("emptyWeightKg");
+        missing.put("specifications", missingSpecs);
+        postBody(token, "/uav-profiles", missing).andExpect(status().isBadRequest());
         for (Map.Entry<String, Object> invalid : List.<Map.Entry<String, Object>>of(
                 Map.entry("manufacturer", " "),
                 Map.entry("modelName", " "),
@@ -165,6 +206,8 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                 Map.entry("sourceUrl", "https://"),
                 Map.entry("capabilities", List.of("spraying", "SPRAYING")),
                 Map.entry("capabilities", List.of(" ")),
+                Map.entry("capabilities", List.of()),
+                Map.entry("sourceAccessedOn", LocalDate.now(clock).plusDays(1).toString()),
                 Map.entry("dataStatus", "UNKNOWN"))) {
             Map<String, Object> request = profile("Invalid");
             request.put(invalid.getKey(), invalid.getValue());
@@ -203,14 +246,13 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         String token = login(admin);
         String p1 = createProfile(token, profile("Agras T25")).get("id").asString();
         String p2 = createProfile(token, profile("Agras T50")).get("id").asString();
-        createDrone(token, "A-1", "Field Alpha", p1);
+        String alphaId = createDrone(token, "A-1", "Field Alpha", p1).get("id").asString();
         String unavailableId =
                 createDrone(token, "A-2", "Field Beta", p1).get("id").asString();
         createDrone(token, "B-1", "Field Gamma", p2);
-        // Stand-in for FLT-06; status is intentionally not writable through FLT-02.
-        Drone unavailable = drones.findById(UUID.fromString(unavailableId)).orElseThrow();
-        unavailable.status = DroneStatus.UNAVAILABLE;
-        drones.saveAndFlush(unavailable);
+        installBattery(alphaId, p1);
+        postBody(token, "/drones/" + alphaId + "/available", Map.of("version", 0))
+                .andExpect(status().isOk());
         mvc.perform(get("/api/v1/drones")
                         .header("Authorization", bearer(token))
                         .param("search", "FIELD")
@@ -235,7 +277,10 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         mvc.perform(get("/api/v1/drones").header("Authorization", bearer(token)).param("search", "%"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(0));
-        mvc.perform(get("/api/v1/drones").header("Authorization", bearer(token)).param("status", "UNAVAILABLE"))
+        mvc.perform(get("/api/v1/drones")
+                        .header("Authorization", bearer(token))
+                        .param("status", "UNAVAILABLE")
+                        .param("uavProfileId", p1))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(unavailableId));
     }
@@ -244,7 +289,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
     void staleVersionsDoNotOverwriteProfileOrDroneAndMissingVersionsAreRejected() throws Exception {
         String token = login(admin);
         String profileId = createProfile(token, profile("Agras T25")).get("id").asString();
-        Map<String, Object> updated = profile("New name");
+        Map<String, Object> updated = profile("Agras T25");
         updated.put("version", 0);
         putBody(token, "/uav-profiles/" + profileId, updated).andExpect(status().isOk());
         putBody(token, "/uav-profiles/" + profileId, updated)
@@ -286,6 +331,8 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         String profileId = createProfile(token, profile("Agras T25")).get("id").asString();
         String droneId =
                 createDrone(token, "T25-001", "Initial", profileId).get("id").asString();
+        String replacement =
+                createProfile(token, profile("Replacement")).get("id").asString();
         for (DroneStatus lifecycle : List.of(DroneStatus.IN_MISSION, DroneStatus.RETIRED)) {
             Drone drone = drones.findById(UUID.fromString(droneId)).orElseThrow();
             drone.status = lifecycle;
@@ -299,7 +346,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                                     "name",
                                     "Changed",
                                     "uavProfileId",
-                                    profileId,
+                                    replacement,
                                     "version",
                                     saved.version))
                     .andExpect(status().isConflict())
@@ -330,7 +377,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         }
         postBody(token, "/uav-profiles", profile("Another"))
                 .andExpect(profileWrite ? status().isCreated() : status().isForbidden());
-        Map<String, Object> update = profile("Updated");
+        Map<String, Object> update = profile("Agras T25");
         update.put("version", 0);
         putBody(token, "/uav-profiles/" + profileId, update)
                 .andExpect(profileWrite ? status().isOk() : status().isForbidden());
@@ -356,9 +403,106 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.paths['/api/v1/uav-profiles'].post").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/drones'].get").exists())
                 .andExpect(jsonPath("$.paths['/api/v1/drones/{id}'].put").exists())
+                .andExpect(jsonPath("$.paths['/api/v1/drones/{id}/available'].post")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/api/v1/drones/{id}/reopen']").doesNotExist())
                 .andExpect(jsonPath("$.components.schemas.ProfileSpecifications.properties.batteryEnergyWh")
                         .exists())
                 .andExpect(jsonPath("$.components.schemas.Jwt").doesNotExist());
+    }
+
+    @Test
+    void managesAvailabilityAndMaintenanceWithBatteryAndHistoryChecks() throws Exception {
+        String technician = login(actor(Role.TECHNICIAN));
+        String manager = login(actor(Role.MANAGER));
+        String profileId =
+                createProfile(technician, profile("Agras S1")).get("id").asString();
+        String id = createDrone(technician, "S1-DRONE", "S1 drone", profileId)
+                .get("id")
+                .asString();
+        String drone = "/drones/" + id;
+        getBody(manager, drone + "/lifecycle")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.history[0].previousStatus").value("CREATED"))
+                .andExpect(jsonPath("$.history[0].reasonCode").value("NO_BATTERIES"));
+        postBody(technician, drone + "/available", Map.of("version", 0))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("DRONE_BATTERIES_INCOMPLETE"));
+        installBattery(id, profileId);
+        postBody(technician, drone + "/available", Map.of("version", 0))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AVAILABLE"));
+        postBody(technician, drone + "/unavailable", Map.of("version", 1)).andExpect(status().isBadRequest());
+        String day = LocalDate.now(clock).toString();
+        var start = Map.of("description", "Inspect the frame", "startedOn", day);
+        postBody(manager, drone + "/maintenance", start).andExpect(status().isForbidden());
+        mvc.perform(post("/api/v1" + drone + "/maintenance")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body(start)))
+                .andExpect(status().isUnauthorized());
+        var opened = read(postBody(technician, drone + "/maintenance", start)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("OPEN"))
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        String maintenance = drone + "/maintenance/" + opened.get("id").asString();
+        postBody(technician, drone + "/maintenance", start).andExpect(status().isConflict());
+        postBody(technician, drone + "/available", Map.of("version", 2)).andExpect(status().isConflict());
+        postBody(technician, maintenance + "/close", Map.of("result", "INCOMPLETE", "endedOn", day))
+                .andExpect(status().isBadRequest());
+        var close = Map.of(
+                "result", "COMPLETED", "endedOn", day, "parts", List.of(Map.of("name", "Frame mount", "quantity", 2)));
+        postBody(technician, maintenance + "/close", close)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.installedBatteryCountAtClose").value(1))
+                .andExpect(jsonPath("$.parts[0].quantity").value(2));
+        postBody(technician, maintenance + "/close", close).andExpect(status().isConflict());
+        getBody(manager, maintenance)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("COMPLETED"));
+        getBody(manager, drone).andExpect(jsonPath("$.status").value("AVAILABLE"));
+        postBody(technician, "/uav-profiles/" + profileId + "/retire", Map.of("version", 0))
+                .andExpect(status().isConflict());
+        postBody(technician, drone + "/retire", Map.of("version", 3))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("RETIRED"))
+                .andExpect(jsonPath("$.batteryInstallation.batteryIds.length()").value(0));
+        postBody(technician, "/uav-profiles/" + profileId + "/retire", Map.of("version", 0))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.active").value(false));
+        postBody(technician, "/drones", Map.of("serial", "S1-NEXT", "name", "Next", "uavProfileId", profileId))
+                .andExpect(status().isConflict());
+    }
+
+    private void installBattery(String drone, String profile) {
+        UUID battery = UUID.randomUUID();
+        var actor = admin.getId();
+        var now = java.sql.Timestamp.from(clock.instant());
+        jdbc.update(
+                """
+                INSERT INTO batteries (id, serial_number, nominal_capacity_ah, uav_profile_id,
+                    first_used_on, created_by, created_at, updated_by, updated_at)
+                VALUES (?, ?, 15.5, ?, ?, ?, ?, ?, ?)
+                """,
+                battery,
+                battery.toString(),
+                UUID.fromString(profile),
+                LocalDate.now(clock),
+                actor,
+                now,
+                actor,
+                now);
+        jdbc.update("""
+                INSERT INTO drone_battery_installations (id, drone_id, battery_id, slot_no, installed_at, installed_by)
+                VALUES (?, ?, ?, 1, ?, ?)
+                """, UUID.randomUUID(), UUID.fromString(drone), battery, now, actor);
+    }
+
+    private Map<String, Object> specifications(Map<String, Object> request) {
+        var output = new LinkedHashMap<String, Object>();
+        ((Map<?, ?>) request.get("specifications")).forEach((key, value) -> output.put(key.toString(), value));
+        return output;
     }
 
     private UserAccount actor(Role role) {
@@ -407,7 +551,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         return read(postBody(token, "/drones", Map.of("serial", serial, "name", name, "uavProfileId", profileId))
                 .andExpect(status().isCreated())
                 .andExpect(header().exists("Location"))
-                .andExpect(jsonPath("$.status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.status").value("UNAVAILABLE"))
                 .andReturn()
                 .getResponse()
                 .getContentAsString());
