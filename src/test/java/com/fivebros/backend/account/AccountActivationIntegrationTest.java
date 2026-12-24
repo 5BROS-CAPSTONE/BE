@@ -26,6 +26,9 @@ import com.fivebros.backend.support.ApiIntegrationTest;
 /** AUTH-02: Admin không đặt mật khẩu cho khách; khách tự đặt qua link kích hoạt dùng một lần. */
 class AccountActivationIntegrationTest extends ApiIntegrationTest {
 
+    /** Giá trị ban đầu trong bảng system_settings. */
+    private static final Duration ACTIVATION_LINK_TTL = Duration.ofHours(72);
+
     private static final String NEW_PASSWORD = "Khach-Tu-Dat-2026";
 
     private String createCustomer(String token, String email) throws Exception {
@@ -189,9 +192,9 @@ class AccountActivationIntegrationTest extends ApiIntegrationTest {
         String token = login(admin);
         UUID id = UUID.fromString(createCustomer(token, "het-han@example.test"));
         String raw = "het-han-token";
-        Instant created = clock.instant().minus(UserAccountService.ACTIVATION_LINK_TTL.plus(Duration.ofMinutes(1)));
-        activationTokens.saveAndFlush(new AccountActivationToken(
-                id, sha256(raw), admin.getId(), created, created.plus(UserAccountService.ACTIVATION_LINK_TTL)));
+        Instant created = clock.instant().minus(ACTIVATION_LINK_TTL.plus(Duration.ofMinutes(1)));
+        activationTokens.saveAndFlush(
+                new AccountActivationToken(id, sha256(raw), admin.getId(), created, created.plus(ACTIVATION_LINK_TTL)));
 
         activate(raw, NEW_PASSWORD)
                 .andExpect(status().isBadRequest())

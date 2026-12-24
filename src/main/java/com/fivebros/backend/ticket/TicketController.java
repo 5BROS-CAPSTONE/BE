@@ -53,7 +53,7 @@ public class TicketController {
 
     @PostMapping("/{id}/actions")
     public Summary act(@PathVariable UUID id, @Valid @RequestBody Command command, JwtAuthenticationToken actor) {
-        return tickets.act(id, actorId(actor), isCustomer(actor), command);
+        return tickets.act(id, actorId(actor), command);
     }
 
     @GetMapping("/{id}/history")

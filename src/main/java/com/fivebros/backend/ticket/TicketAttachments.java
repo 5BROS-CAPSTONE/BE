@@ -26,17 +26,19 @@ import tools.jackson.databind.ObjectMapper;
 
 import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.common.error.ApiException;
+import com.fivebros.backend.settings.SystemSettings;
+import com.fivebros.backend.settings.SystemSettingsService;
 import com.fivebros.backend.ticket.dto.TicketDtos.Attachment;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldAction;
 import com.fivebros.backend.ticket.dto.TicketDtos.Kind;
 
 @Service
 class TicketAttachments {
-    static final long PDF_LIMIT_BYTES = 20_000_000;
     private static final Logger log = LoggerFactory.getLogger(TicketAttachments.class);
     private final TicketService tickets;
     private final TicketData data;
     private final ObjectMapper json;
+    private final SystemSettingsService settings;
     private final Clock clock;
     private final String directory;
 
@@ -44,11 +46,13 @@ class TicketAttachments {
             TicketService tickets,
             TicketData data,
             ObjectMapper json,
+            SystemSettingsService settings,
             Clock clock,
             @Value("${S8_ATTACHMENT_DIRECTORY:}") String directory) {
         this.tickets = tickets;
         this.data = data;
         this.json = json;
+        this.settings = settings;
         this.clock = clock;
         this.directory = directory;
     }
@@ -96,13 +100,13 @@ class TicketAttachments {
 
     @Transactional(readOnly = true)
     public List<Attachment> list(UUID id, UUID actor, boolean customer) {
-        tickets.visible(id, actor, customer);
+        tickets.visible(id, actor);
         return data.attachments(id, customer, null);
     }
 
     @Transactional(readOnly = true)
     public Download download(UUID id, UUID attachment, UUID actor, boolean customer) {
-        tickets.visible(id, actor, customer);
+        tickets.visible(id, actor);
         var item = metadata(id, attachment, customer);
         var resource = new FileSystemResource(path(attachment));
         if (!resource.isReadable()) throw missing();
@@ -133,7 +137,7 @@ class TicketAttachments {
     }
 
     private Ticket forEdit(UUID id, UUID actor, long version) {
-        Ticket ticket = tickets.locked(id, actor, true, version);
+        Ticket ticket = tickets.locked(id, actor, version);
         if (!actor.equals(ticket.currentAssigneeId)
                 || ticket.status != TicketStatus.DRAFT && ticket.status != TicketStatus.NEEDS_INFO) {
             throw new ApiException(
@@ -158,6 +162,7 @@ class TicketAttachments {
     }
 
     private long writePdf(InputStream input, Path target) {
+        SystemSettings limits = settings.current();
         boolean created = false;
         boolean complete = false;
         try {
@@ -173,9 +178,11 @@ class TicketAttachments {
                 byte[] buffer = new byte[8192];
                 for (int length; (length = input.read(buffer)) != -1; ) {
                     size += length;
-                    if (size >= PDF_LIMIT_BYTES) {
+                    if (size >= limits.pdfMaxBytes()) {
                         throw new ApiException(
-                                HttpStatus.PAYLOAD_TOO_LARGE, "PDF_TOO_LARGE", "Each PDF must be smaller than 20 MB");
+                                HttpStatus.PAYLOAD_TOO_LARGE,
+                                "PDF_TOO_LARGE",
+                                "Each PDF must be smaller than " + limits.getPdfMaxMb() + " MB");
                     }
                     out.write(buffer, 0, length);
                 }

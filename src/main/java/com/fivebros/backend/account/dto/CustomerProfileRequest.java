@@ -5,6 +5,8 @@ import jakarta.validation.constraints.Size;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 
+import com.fivebros.backend.common.validation.PhoneNumber;
+
 /** Thông tin hồ sơ khách hàng gửi kèm khi tạo tài khoản CUSTOMER. */
 public record CustomerProfileRequest(
         @Schema(

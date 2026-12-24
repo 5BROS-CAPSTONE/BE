@@ -34,6 +34,7 @@ import com.fivebros.backend.config.JwtProperties;
 import com.fivebros.backend.security.AccountPrincipal;
 import com.fivebros.backend.security.Permission;
 import com.fivebros.backend.security.Role;
+import com.fivebros.backend.settings.SystemSettingsService;
 
 @Service
 public class AuthService {
@@ -46,6 +47,7 @@ public class AuthService {
     private final RefreshTokenService refreshTokens;
     private final LoginThrottle throttle;
     private final JwtProperties properties;
+    private final SystemSettingsService settings;
     private final PasswordEncoder passwords;
     private final AuditService audit;
     private final Clock clock;
@@ -59,6 +61,7 @@ public class AuthService {
             RefreshTokenService refreshTokens,
             LoginThrottle throttle,
             JwtProperties properties,
+            SystemSettingsService settings,
             PasswordEncoder passwords,
             AuditService audit,
             Clock clock) {
@@ -70,6 +73,7 @@ public class AuthService {
         this.refreshTokens = refreshTokens;
         this.throttle = throttle;
         this.properties = properties;
+        this.settings = settings;
         this.passwords = passwords;
         this.audit = audit;
         this.clock = clock;
@@ -125,8 +129,9 @@ public class AuthService {
         }
         Instant now = clock.instant();
         var refreshToken = refreshTokens.issue();
-        AuthSession session = sessions.save(new AuthSession(
-                user, now, now.plus(properties.tokenTtl()), refreshToken.hash(), now.plus(properties.sessionMaxAge())));
+        Instant deadline = now.plus(settings.current().sessionMaxAge());
+        AuthSession session =
+                sessions.save(new AuthSession(user, now, tokenExpiry(now, deadline), refreshToken.hash(), deadline));
         audit.record(user.getId(), Entity.ACCOUNT, user.getId(), Action.LOGIN, null, null, null);
         return response(session, refreshToken.value(), now);
     }
@@ -140,11 +145,14 @@ public class AuthService {
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.UNAUTHORIZED, "REFRESH_TOKEN_INVALID", "The session has ended; sign in again"));
         var refreshToken = refreshTokens.issue();
-        Instant expiresAt = now.plus(properties.tokenTtl());
-        session.renew(
-                expiresAt.isBefore(session.getRefreshExpiresAt()) ? expiresAt : session.getRefreshExpiresAt(),
-                refreshToken.hash());
+        session.renew(tokenExpiry(now, session.getRefreshExpiresAt()), refreshToken.hash());
         return response(session, refreshToken.value(), now);
+    }
+
+    /** Access token không bao giờ sống lâu hơn mốc phải đăng nhập lại của phiên. */
+    private Instant tokenExpiry(Instant now, Instant deadline) {
+        Instant expiresAt = now.plus(properties.tokenTtl());
+        return expiresAt.isBefore(deadline) ? expiresAt : deadline;
     }
 
     private LoginResponse response(AuthSession session, String refreshToken, Instant now) {

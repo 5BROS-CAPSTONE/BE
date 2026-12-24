@@ -48,8 +48,6 @@ app:
     issuer: fivebros-backend
     jwt-secret: ${AUTH_JWT_SECRET:}
     token-ttl: ${AUTH_TOKEN_TTL:PT30M}
-    # Gia hạn được tới mốc này tính từ lúc đăng nhập, sau đó phải đăng nhập lại.
-    session-max-age: ${AUTH_SESSION_MAX_AGE:PT12H}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000,http://localhost:5173}
   bootstrap-admin:

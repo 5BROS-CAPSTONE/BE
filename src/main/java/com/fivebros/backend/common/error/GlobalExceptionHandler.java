@@ -41,6 +41,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     ResponseEntity<ProblemDetail> handleApiException(ApiException exception, HttpServletRequest request) {
         if (exception.status() == HttpStatus.FORBIDDEN) {
             recordDenied(request, exception.code());
+        } else if (exception instanceof HiddenResourceException hidden) {
+            recordDenied(request, hidden.deniedReason());
         }
         return ResponseEntity.status(exception.status())
                 .body(ErrorResponses.problem(
