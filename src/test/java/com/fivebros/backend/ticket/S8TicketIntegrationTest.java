@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -348,9 +349,15 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 "objective",
                 "Spray crop",
                 "requestedStartAt",
-                "2026-12-23T00:00:00Z",
+                MissionSlot.MORNING.startsAt(missionDay()),
+                "requestedEndAt",
+                MissionSlot.MORNING.endsAt(missionDay()),
                 "parameters",
                 parameters);
+    }
+
+    private LocalDate missionDay() {
+        return LocalDate.now(clock.withZone(MissionSlot.ZONE)).plusDays(MissionSlot.DAYS_AHEAD);
     }
 
     private ResultActions saveField(long version) throws Exception {

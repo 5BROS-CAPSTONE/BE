@@ -20,12 +20,16 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.fivebros.backend.account.UserAccount;
+import com.fivebros.backend.planning.FleetPlanImpact;
 import com.fivebros.backend.security.Role;
 import com.fivebros.backend.support.ApiIntegrationTest;
 
 class FleetPlanImpactIntegrationTest extends ApiIntegrationTest {
     @Autowired
     FleetService fleet;
+
+    @Autowired
+    FleetPlanImpact impact;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -117,6 +121,64 @@ class FleetPlanImpactIntegrationTest extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.totalElements").value(2));
         mvc.perform(get("/api/v1/internal-notifications").header("Authorization", bearer(login(operator))))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void cancellingATicketCancelsItsPlannedFlightsAndReturnsTheirResources() {
+        new TransactionTemplate(transactions).executeWithoutResult(transaction -> {
+            try {
+                checkTicketCancellation();
+            } finally {
+                transaction.setRollbackOnly();
+            }
+        });
+    }
+
+    private void checkTicketCancellation() {
+        UUID actor = admin.getId();
+        var specs = new ProfileSpecifications(
+                BigDecimal.valueOf(25),
+                BigDecimal.valueOf(52),
+                BigDecimal.valueOf(20),
+                BigDecimal.valueOf(15),
+                null,
+                BigDecimal.valueOf(6),
+                BigDecimal.ZERO,
+                BigDecimal.valueOf(45),
+                BigDecimal.TEN,
+                BigDecimal.valueOf(14),
+                null,
+                null,
+                1);
+        var profile = fleet.createProfile(actor, profile(specs, null));
+        var drone = fleet.createDrone(actor, new DroneRequest("DC1-002", "Cancelled drone", profile.id(), null));
+        UUID record = plannedFlight(profile.id(), drone.id()).record();
+        UUID ticket = jdbc.queryForObject("SELECT ticket_id FROM flight_records WHERE id = ?", UUID.class, record);
+
+        jdbc.update("UPDATE flight_records SET status = 'IN_FLIGHT' WHERE id = ?", record);
+        assertThat(impact.cancelTicketFlights(ticket, "Withdrawn", actor, clock.instant()))
+                .isFalse();
+        assertThat(released(record)).isZero();
+
+        jdbc.update("UPDATE flight_records SET status = 'PLANNED' WHERE id = ?", record);
+        assertThat(impact.cancelTicketFlights(ticket, "Withdrawn", actor, clock.instant()))
+                .isTrue();
+        assertThat(jdbc.queryForObject("SELECT status FROM flight_records WHERE id = ?", String.class, record))
+                .isEqualTo("CANCELLED");
+        assertThat(released(record)).isEqualTo(2);
+        assertThat(jdbc.queryForList(
+                        "SELECT event_code FROM internal_notifications WHERE record_id = ? AND recipient_id = ?",
+                        String.class,
+                        record,
+                        operator.getId()))
+                .containsExactly("FLIGHT_CANCELLED");
+    }
+
+    private int released(UUID record) {
+        return jdbc.queryForObject("""
+                SELECT (SELECT count(*) FROM drone_reservations WHERE record_id = ? AND released_at IS NOT NULL)
+                     + (SELECT count(*) FROM operator_reservations WHERE record_id = ? AND released_at IS NOT NULL)
+                """, Integer.class, record, record);
     }
 
     private UavProfileRequest profile(ProfileSpecifications specs, Long version) {

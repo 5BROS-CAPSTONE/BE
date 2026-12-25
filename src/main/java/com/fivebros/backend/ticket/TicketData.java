@@ -3,7 +3,10 @@ package com.fivebros.backend.ticket;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -13,17 +16,22 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import com.fivebros.backend.area.dto.BoundaryPreview;
+import com.fivebros.backend.ticket.dto.TicketDtos.AssignableManager;
 import com.fivebros.backend.ticket.dto.TicketDtos.Attachment;
+import com.fivebros.backend.ticket.dto.TicketDtos.Cancellation;
+import com.fivebros.backend.ticket.dto.TicketDtos.CancellationStatus;
 import com.fivebros.backend.ticket.dto.TicketDtos.Comment;
 import com.fivebros.backend.ticket.dto.TicketDtos.Event;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldAction;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldInput;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldView;
+import com.fivebros.backend.ticket.dto.TicketDtos.Kind;
+import com.fivebros.backend.ticket.dto.TicketDtos.Labels;
 
 @Repository
 class TicketData {
-    static final long S7_DOCUMENT_LIMIT_BYTES = 10_000_000;
-    static final int S7_DOCUMENT_LIMIT_COUNT = 10;
+    static final long DOCUMENT_LIMIT_BYTES = 10_000_000;
+    static final int DOCUMENT_LIMIT_COUNT = 10;
     private final JdbcTemplate db;
     private final ObjectMapper json;
 
@@ -69,6 +77,72 @@ class TicketData {
                 """, id);
     }
 
+    /** Mọi Manager nhận phiếu được, trừ chính người đang giao. */
+    List<AssignableManager> assignableManagers(UUID actor) {
+        return db.query("""
+                SELECT u.id, u.full_name FROM public.user_accounts u
+                WHERE u.status = 'ACTIVE' AND u.id <> ?
+                  AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'MANAGER')
+                ORDER BY u.full_name, u.id
+                """, (rs, row) -> new AssignableManager(rs.getObject(1, UUID.class), rs.getString(2)), actor);
+    }
+
+    /** Lấy một lần cho cả trang, để danh sách không phải hỏi database theo từng phiếu. */
+    Map<UUID, Labels> labels(Collection<UUID> ids) {
+        if (ids.isEmpty()) return Map.of();
+        Map<UUID, Labels> labels = new HashMap<>();
+        db.query(
+                """
+                SELECT t.id, COALESCE(c.display_name, cu.full_name), m.full_name,
+                       CASE WHEN t.current_assignee_id = t.customer_id THEN COALESCE(c.display_name, cu.full_name)
+                            ELSE a.full_name END,
+                       COALESCE(req.field_id, fr.target_field_id, fr.created_field_id),
+                       COALESCE(f.name, fr.proposed_name), req.requested_start_at, req.requested_end_at
+                FROM public.tickets t
+                LEFT JOIN public.customer_profiles c ON c.user_id = t.customer_id
+                LEFT JOIN public.user_accounts cu ON cu.id = t.customer_id
+                LEFT JOIN public.user_accounts m ON m.id = t.assigned_manager_id
+                LEFT JOIN public.user_accounts a ON a.id = t.current_assignee_id
+                LEFT JOIN public.field_requests fr ON fr.ticket_id = t.id
+                LEFT JOIN LATERAL (
+                    SELECT r.field_id, r.requested_start_at, r.requested_end_at
+                    FROM public.ticket_requirement_revisions r
+                    WHERE r.ticket_id = t.id AND r.revision_status IN ('APPLIED', 'DRAFT')
+                    ORDER BY r.revision_status = 'APPLIED' DESC, r.revision_no DESC LIMIT 1
+                ) req ON true
+                LEFT JOIN public.fields f
+                    ON f.id = COALESCE(req.field_id, fr.target_field_id, fr.created_field_id)
+                WHERE t.id = ANY (?)
+                """,
+                statement -> statement.setArray(1, statement.getConnection().createArrayOf("uuid", ids.toArray())),
+                rs -> {
+                    Timestamp start = rs.getTimestamp(7);
+                    Timestamp end = rs.getTimestamp(8);
+                    labels.put(
+                            rs.getObject(1, UUID.class),
+                            new Labels(
+                                    rs.getString(2),
+                                    rs.getString(3),
+                                    rs.getString(4),
+                                    rs.getObject(5, UUID.class),
+                                    rs.getString(6),
+                                    start == null ? null : start.toInstant(),
+                                    end == null ? null : end.toInstant()));
+                });
+        return labels;
+    }
+
+    /** Số chạy riêng cho từng loại phiếu; database cấp nên hai người tạo cùng lúc không trùng mã. */
+    String nextCode(Kind kind) {
+        boolean mission = kind == Kind.MISSION_REQUEST;
+        Long number = db.queryForObject(
+                mission
+                        ? "SELECT nextval('public.mission_ticket_code_seq')"
+                        : "SELECT nextval('public.field_ticket_code_seq')",
+                Long.class);
+        return "%s-%06d".formatted(mission ? "NV" : "CD", number);
+    }
+
     boolean hasWorkToReconcile(UUID ticket) {
         return exists("""
                 SELECT EXISTS (SELECT 1 FROM public.flight_records WHERE ticket_id = ? AND status <> 'CANCELLED')
@@ -77,6 +151,52 @@ class TicketData {
                     OR EXISTS (SELECT 1 FROM public.ticket_events WHERE ticket_id = ?
                         AND event_type = 'FIELD_EXECUTED')
                 """, ticket, ticket, ticket);
+    }
+
+    void addCancellation(UUID id, Ticket ticket, UUID customer, String reason, Instant time) {
+        db.update("""
+                INSERT INTO public.ticket_cancellation_requests (id, ticket_id, requested_by, reason, requested_at)
+                VALUES (?, ?, ?, ?, ?)
+                """, id, ticket.id, customer, reason, Timestamp.from(time));
+    }
+
+    void decideCancellation(UUID id, UUID manager, boolean approved, String reason, Instant time) {
+        db.update(
+                """
+                UPDATE public.ticket_cancellation_requests
+                SET decision = ?, decided_by = ?, decided_at = ?, decision_reason = ? WHERE id = ?
+                """,
+                (approved ? CancellationStatus.APPROVED : CancellationStatus.REJECTED).name(),
+                manager,
+                Timestamp.from(time),
+                reason,
+                id);
+    }
+
+    Optional<Cancellation> pendingCancellation(UUID ticket) {
+        return cancellations(ticket).stream()
+                .filter(request -> request.status() == CancellationStatus.PENDING)
+                .findFirst();
+    }
+
+    List<Cancellation> cancellations(UUID ticket) {
+        return db.query(
+                """
+                SELECT id, decision, reason, requested_at, decided_at, decision_reason
+                FROM public.ticket_cancellation_requests WHERE ticket_id = ? ORDER BY requested_at DESC, id
+                """,
+                (rs, row) -> {
+                    String decision = rs.getString(2);
+                    Timestamp decidedAt = rs.getTimestamp(5);
+                    return new Cancellation(
+                            rs.getObject(1, UUID.class),
+                            decision == null ? CancellationStatus.PENDING : CancellationStatus.valueOf(decision),
+                            rs.getString(3),
+                            rs.getTimestamp(4).toInstant(),
+                            decidedAt == null ? null : decidedAt.toInstant(),
+                            rs.getString(6));
+                },
+                ticket);
     }
 
     long fieldExecutionCycle(UUID ticket) {
@@ -103,7 +223,7 @@ class TicketData {
                 .findFirst();
     }
 
-    int landDocumentCount(UUID ticket, UUID customer) {
+    int documentCount(UUID ticket, UUID customer) {
         return db.queryForObject("""
                 SELECT count(*) FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
                 WHERE m.ticket_id = ? AND m.author_id = ?
@@ -111,9 +231,9 @@ class TicketData {
                   AND a.size_bytes > 0 AND a.size_bytes <= ?
                   AND NOT EXISTS (
                       SELECT 1 FROM public.ticket_events e WHERE e.ticket_id = m.ticket_id
-                      AND e.event_type = 'FIELD_DOCUMENT_REMOVED' AND e.payload->>'attachmentId' = a.id::text
+                      AND e.event_type IN ('FIELD_DOCUMENT_REMOVED', 'DOCUMENT_REMOVED') AND e.payload->>'attachmentId' = a.id::text
                   )
-                """, Integer.class, ticket, customer, S7_DOCUMENT_LIMIT_BYTES);
+                """, Integer.class, ticket, customer, DOCUMENT_LIMIT_BYTES);
     }
 
     Optional<FieldView> field(UUID ticket) {
@@ -297,7 +417,7 @@ class TicketData {
                 """
                 SELECT a.id, a.file_name, a.size_bytes, a.uploaded_at, EXISTS (
                     SELECT 1 FROM public.ticket_events e WHERE e.ticket_id = m.ticket_id
-                        AND e.event_type = 'FIELD_DOCUMENT_REMOVED' AND e.payload->>'attachmentId' = a.id::text
+                        AND e.event_type IN ('FIELD_DOCUMENT_REMOVED', 'DOCUMENT_REMOVED') AND e.payload->>'attachmentId' = a.id::text
                 )
                 FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
                 WHERE m.ticket_id = ? AND (NOT ? OR m.visibility = 'CUSTOMER_VISIBLE')

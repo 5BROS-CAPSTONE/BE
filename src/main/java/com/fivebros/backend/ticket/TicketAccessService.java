@@ -102,10 +102,19 @@ public class TicketAccessService {
         return switch (role) {
             case CUSTOMER -> actorId.equals(ticket.customerId);
             // Bản nháp là của riêng người tạo cho tới khi gửi.
-            case ADMIN, MANAGER -> ticket.status != TicketStatus.DRAFT || actorId.equals(ticket.createdBy);
+            case ADMIN, MANAGER -> !neverSent(ticket) || actorId.equals(ticket.createdBy);
             case OPERATOR -> tickets.hasRecordAssignedTo(ticket.id, actorId);
             case EXPERT, TECHNICIAN -> false;
         };
+    }
+
+    /** Bản nháp, hoặc bản nháp khách đã hủy trước khi gửi. */
+    private static boolean neverSent(Ticket ticket) {
+        return ticket.status == TicketStatus.DRAFT
+                || ticket.status == TicketStatus.CANCELLED
+                        && ticket.submittedAt == null
+                        && ticket.assignedManagerId == null
+                        && ticket.acceptedAt == null;
     }
 
     /** Đọc từ database chứ không từ JWT, để đổi role hoặc khóa tài khoản có hiệu lực ngay. */

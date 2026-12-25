@@ -14,6 +14,7 @@ import jakarta.validation.constraints.PositiveOrZero;
 import jakarta.validation.constraints.Size;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import tools.jackson.databind.JsonNode;
 
 import com.fivebros.backend.area.dto.CustomerFieldDtos.CustomerField;
@@ -61,8 +62,9 @@ public final class TicketDtos {
         NOT_COMPLETED
     }
 
+    /** requestId do client tạo cho mỗi lần bấm; gửi lại cùng mã thì nhận lại phiếu đã tạo. */
     public record CreateDraft(
-            @NotNull Kind kind, @NotBlank @Size(max = 500) String title) {}
+            @NotNull Kind kind, @NotBlank @Size(max = 500) String title, UUID requestId) {}
 
     public record Draft(
             @NotNull @PositiveOrZero Long version,
@@ -114,7 +116,32 @@ public final class TicketDtos {
             Integer revisionNo,
             Outcome outcome,
             @Valid MissionInput mission,
-            @Valid FieldInput field) {}
+            @Valid FieldInput field,
+            UUID requestId) {}
+
+    public record CancellationInput(
+            @NotNull @PositiveOrZero Long version,
+            @NotBlank @Size(max = 4000) String reason) {}
+
+    /** Lý do bắt buộc khi từ chối. */
+    public record CancellationDecisionInput(
+            @NotNull @PositiveOrZero Long version,
+            @NotNull Boolean approve,
+            @Size(max = 4000) String reason) {}
+
+    public enum CancellationStatus {
+        PENDING,
+        APPROVED,
+        REJECTED
+    }
+
+    public record Cancellation(
+            UUID id,
+            CancellationStatus status,
+            String reason,
+            Instant requestedAt,
+            Instant decidedAt,
+            String decisionReason) {}
 
     public record Summary(
             UUID id,
@@ -132,7 +159,24 @@ public final class TicketDtos {
             UUID closedBy,
             String resolutionOutcome,
             String resolutionReason,
-            long version) {}
+            long version,
+            @JsonUnwrapped Labels labels) {}
+
+    /**
+     * Tên để hiện trên màn hình, cùng cấp với các trường khác của phiếu. Cánh đồng và ngày lấy từ yêu cầu đang có hiệu
+     * lực, chưa có thì lấy bản nháp; phiếu thêm cánh đồng mới thì fieldName là tên khách đề nghị.
+     */
+    public record Labels(
+            String customerName,
+            String assignedManagerName,
+            String currentAssigneeName,
+            UUID fieldId,
+            String fieldName,
+            Instant requestedStartAt,
+            Instant requestedEndAt) {}
+
+    /** Người nhận được chọn khi giao phiếu; cố ý không kèm email. */
+    public record AssignableManager(UUID id, String name) {}
 
     public record Revision(
             int number, String status, MissionInput requirements, FieldInput field, String changeReason) {}
