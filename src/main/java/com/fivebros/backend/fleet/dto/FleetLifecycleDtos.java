@@ -26,6 +26,7 @@ public final class FleetLifecycleDtos {
             int versionNo,
             boolean current,
             UUID createdBy,
+            String createdByName,
             Instant createdAt,
             String changeReason,
             ProfileSpecifications specifications,
@@ -63,12 +64,18 @@ public final class FleetLifecycleDtos {
             String reasonCode,
             String reasonDetail,
             UUID changedBy,
+            String changedByName,
             Instant changedAt,
             UUID maintenanceId,
             UUID recordId) {}
 
     public record InformationChange(
-            String field, String previousValue, String newValue, UUID changedBy, Instant changedAt) {}
+            String field,
+            String previousValue,
+            String newValue,
+            UUID changedBy,
+            String changedByName,
+            Instant changedAt) {}
 
     public record Reservation(
             UUID recordId, String ticketCode, int attemptNo, String status, Instant startsAt, Instant endsAt) {}
@@ -114,7 +121,9 @@ public final class FleetLifecycleDtos {
             LocalDate startedOn,
             LocalDate endedOn,
             UUID openedBy,
+            String openedByName,
             UUID closedBy,
+            String closedByName,
             String notes,
             String closeReason,
             Integer requiredBatteryCountAtClose,

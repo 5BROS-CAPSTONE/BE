@@ -109,9 +109,11 @@ class BatteryIntegrationTest extends ApiIntegrationTest {
         mvc.perform(get(detail).header("Authorization", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.battery.createdAt").isNotEmpty())
+                .andExpect(jsonPath("$.battery.createdByName").isNotEmpty())
                 .andExpect(jsonPath("$.battery.createdBy").isNotEmpty())
                 .andExpect(jsonPath("$.battery.firstUsedOn").value(today().toString()))
                 .andExpect(jsonPath("$.battery.sohPercent").value(86.75))
+                .andExpect(jsonPath("$.sohHistory[0].measuredByName").isNotEmpty())
                 .andExpect(jsonPath("$.sohHistory[0].source").value("INITIAL"))
                 .andExpect(jsonPath("$.sohHistory[0].measuredAt")
                         .value(measuredOn
@@ -142,6 +144,7 @@ class BatteryIntegrationTest extends ApiIntegrationTest {
                 .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
         request(post(detail + "/retire"), token, Map.of("version", 1))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.deactivatedAt").isNotEmpty())
                 .andExpect(jsonPath("$.status").value("RETIRED"));
         request(
                         put(detail),
@@ -207,6 +210,8 @@ class BatteryIntegrationTest extends ApiIntegrationTest {
         mvc.perform(get(detailA).header("Authorization", token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.battery.status").value("UNASSIGNED"))
+                .andExpect(jsonPath("$.installationHistory[0].installedByName").isNotEmpty())
+                .andExpect(jsonPath("$.installationHistory[0].removedByName").isNotEmpty())
                 .andExpect(jsonPath("$.installationHistory[0].removedAt").isNotEmpty());
         mvc.perform(get(dronePath).header("Authorization", token))
                 .andExpect(jsonPath("$.status").value("AVAILABLE"));

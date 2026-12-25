@@ -58,12 +58,15 @@ public final class BatteryDtos {
             Boolean sohExpired,
             Instant createdAt,
             UUID createdBy,
+            String createdByName,
+            Instant deactivatedAt,
             long version) {}
 
     public record BatteryDetails(
             BatterySummary battery, List<SohReading> sohHistory, List<Installation> installationHistory) {}
 
-    public record SohReading(UUID id, BigDecimal percent, Instant measuredAt, String source, UUID measuredBy) {}
+    public record SohReading(
+            UUID id, BigDecimal percent, Instant measuredAt, String source, UUID measuredBy, String measuredByName) {}
 
     public record RecordSoh(
             @NotNull @DecimalMin("0") @DecimalMax("100") BigDecimal percent,
@@ -82,8 +85,10 @@ public final class BatteryDtos {
             int slot,
             Instant installedAt,
             UUID installedBy,
+            String installedByName,
             Instant removedAt,
             UUID removedBy,
+            String removedByName,
             String reason) {}
 
     public record SlotAssignment(
