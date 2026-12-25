@@ -7,6 +7,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import jakarta.persistence.EntityManager;
 
@@ -123,9 +124,10 @@ class FleetLifecycleService {
 
     PageResponse<MaintenanceResponse> maintenanceHistory(UUID id, int page, int size) {
         if (!drones.existsById(id)) throw missingDrone();
-        return PageResponse.from(maintenance
-                .findAllByDroneId(id, PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "startedAt", "id")))
-                .map(this::maintenanceResponse));
+        var periods = maintenance.findAllByDroneId(
+                id, PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "startedAt", "id")));
+        var names = records.actorNames(periods.stream().flatMap(p -> Stream.of(p.openedBy, p.closedBy)));
+        return PageResponse.from(periods.map(period -> maintenanceResponse(period, names)));
     }
 
     MaintenanceResponse maintenanceDetails(UUID id, UUID period) {
@@ -235,6 +237,10 @@ class FleetLifecycleService {
     }
 
     private MaintenanceResponse maintenanceResponse(DroneMaintenancePeriod period) {
+        return maintenanceResponse(period, records.actorNames(Stream.of(period.openedBy, period.closedBy)));
+    }
+
+    private MaintenanceResponse maintenanceResponse(DroneMaintenancePeriod period, Map<UUID, String> names) {
         return new MaintenanceResponse(
                 period.id,
                 org.hibernate.Hibernate.unproxy(period.drone, Drone.class).id,
@@ -243,7 +249,9 @@ class FleetLifecycleService {
                 toDate(period.startedAt),
                 toDate(period.endedAt),
                 period.openedBy,
+                names.get(period.openedBy),
                 period.closedBy,
+                period.closedBy == null ? null : names.get(period.closedBy),
                 period.maintenanceNotes,
                 period.closeReason,
                 period.requiredBatteryCountAtClose,

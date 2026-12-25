@@ -30,8 +30,9 @@ class BatteryRecords {
                    CASE WHEN b.deactivated_at IS NOT NULL THEN 'RETIRED'
                         WHEN i.id IS NOT NULL THEN 'INSTALLED' ELSE 'UNASSIGNED' END AS status,
                    i.drone_id, d.name AS drone_name, i.slot_no, latest.soh_pct, latest.measured_at,
-                   b.created_at, b.created_by, b.version
+                   b.created_at, b.created_by, creator.full_name AS created_by_name, b.deactivated_at, b.version
             FROM batteries b
+            LEFT JOIN user_accounts creator ON creator.id = b.created_by
             JOIN uav_profiles p ON p.id = b.uav_profile_id
             LEFT JOIN drone_battery_installations i ON i.battery_id = b.id AND i.removed_at IS NULL
             LEFT JOIN drones d ON d.id = i.drone_id
@@ -44,8 +45,10 @@ class BatteryRecords {
 
     private static final String HISTORY = """
             SELECT i.id, i.drone_id, d.name AS drone_name, i.slot_no, i.installed_at, i.installed_by,
-                   i.removed_at, i.removed_by, i.change_reason
+                   i.removed_at, i.removed_by, i.change_reason, installer.full_name AS installed_by_name, remover.full_name AS removed_by_name
             FROM drone_battery_installations i JOIN drones d ON d.id = i.drone_id
+            LEFT JOIN user_accounts installer ON installer.id = i.installed_by
+            LEFT JOIN user_accounts remover ON remover.id = i.removed_by
             """;
 
     private final JdbcClient jdbc;
@@ -110,8 +113,8 @@ class BatteryRecords {
 
     List<SohReading> sohHistory(UUID id) {
         return jdbc.sql("""
-                SELECT id, soh_pct, measured_at, source_kind, measured_by
-                FROM battery_readings WHERE battery_id = :id AND soh_pct IS NOT NULL
+                SELECT r.id, soh_pct, measured_at, source_kind, measured_by, u.full_name AS measured_by_name
+                FROM battery_readings r LEFT JOIN user_accounts u ON u.id = r.measured_by WHERE battery_id = :id AND soh_pct IS NOT NULL
                 """ + SOH_ORDER)
                 .param("id", id)
                 .query((rs, row) -> sohReading(rs))
@@ -120,8 +123,8 @@ class BatteryRecords {
 
     Optional<SohReading> latestSoh(UUID id, Instant at) {
         return jdbc.sql("""
-                SELECT id, soh_pct, measured_at, source_kind, measured_by
-                FROM battery_readings WHERE battery_id = :id AND soh_pct IS NOT NULL AND measured_at <= :at
+                SELECT r.id, soh_pct, measured_at, source_kind, measured_by, u.full_name AS measured_by_name
+                FROM battery_readings r LEFT JOIN user_accounts u ON u.id = r.measured_by WHERE battery_id = :id AND soh_pct IS NOT NULL AND measured_at <= :at
                 """ + SOH_ORDER + " LIMIT 1")
                 .param("id", id)
                 .param("at", Timestamp.from(at))
@@ -143,11 +146,12 @@ class BatteryRecords {
             UUID batch,
             Integer row) {
         UUID id = UUID.randomUUID();
-        jdbc.sql("""
+        return jdbc.sql("""
                 INSERT INTO battery_readings
                     (id, battery_id, measured_by, measured_at, soh_pct, reading_kind, source_kind, received_at,
                      import_batch_id, source_row_number)
                 VALUES (:id, :battery, :actor, :measuredAt, :percent, 'SOH', :source, :now, :batch, :row)
+                RETURNING (SELECT full_name FROM user_accounts WHERE id = :actor) AS measured_by_name
                 """)
                 .param("id", id)
                 .param("battery", battery)
@@ -158,8 +162,9 @@ class BatteryRecords {
                 .param("now", Timestamp.from(now))
                 .param("batch", batch)
                 .param("row", row)
-                .update();
-        return new SohReading(id, percent, measuredAt, source, actor);
+                .query((rs, index) ->
+                        new SohReading(id, percent, measuredAt, source, actor, rs.getString("measured_by_name")))
+                .single();
     }
 
     UUID saveImportBatch(String fileReference, UUID actor, Instant now, int rows) {
@@ -230,8 +235,10 @@ class BatteryRecords {
                 rs.getInt("slot_no"),
                 instant(rs, "installed_at"),
                 rs.getObject("installed_by", UUID.class),
+                rs.getString("installed_by_name"),
                 instant(rs, "removed_at"),
                 rs.getObject("removed_by", UUID.class),
+                rs.getString("removed_by_name"),
                 rs.getString("change_reason"));
     }
 
@@ -241,7 +248,8 @@ class BatteryRecords {
                 rs.getBigDecimal("soh_pct"),
                 instant(rs, "measured_at"),
                 rs.getString("source_kind"),
-                rs.getObject("measured_by", UUID.class));
+                rs.getObject("measured_by", UUID.class),
+                rs.getString("measured_by_name"));
     }
 
     private static BatterySummary summary(ResultSet rs, SohAge sohAge) throws SQLException {
@@ -262,6 +270,8 @@ class BatteryRecords {
                 sohAge.expired(measuredAt),
                 instant(rs, "created_at"),
                 rs.getObject("created_by", UUID.class),
+                rs.getString("created_by_name"),
+                instant(rs, "deactivated_at"),
                 rs.getLong("version"));
     }
 

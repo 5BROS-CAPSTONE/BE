@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 import jakarta.persistence.EntityManager;
 
@@ -211,16 +212,23 @@ public class FleetService {
 
     public PageResponse<ProfileRevision> profileVersions(UUID id, int page, int size) {
         UUID current = currentVersion(findProfile(id)).id;
-        return PageResponse.from(revisions
+        var versions = revisions
                 .findAllByUavProfileId(id, PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "versionNo")))
-                .map(version -> profileRevision(version, current)));
+                .map(this::unproxyVersion);
+        var names = records.actorNames(versions.stream().map(version -> version.createdBy));
+        return PageResponse.from(
+                versions.map(version -> profileRevision(version, current, names.get(version.createdBy))));
     }
 
     public ProfileRevision profileVersion(UUID id, int versionNo) {
         UUID current = currentVersion(findProfile(id)).id;
         return revisions
                 .findByUavProfileIdAndVersionNo(id, versionNo)
-                .map(version -> profileRevision(version, current))
+                .map(this::unproxyVersion)
+                .map(version -> profileRevision(
+                        version,
+                        current,
+                        records.actorNames(Stream.of(version.createdBy)).get(version.createdBy)))
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.NOT_FOUND, "UAV_PROFILE_VERSION_NOT_FOUND", "UAV Profile version was not found"));
     }
@@ -272,13 +280,17 @@ public class FleetService {
         return org.hibernate.Hibernate.unproxy(profile.currentVersion, UavProfileVersion.class);
     }
 
-    private ProfileRevision profileRevision(UavProfileVersion version, UUID current) {
-        version = org.hibernate.Hibernate.unproxy(version, UavProfileVersion.class);
+    private UavProfileVersion unproxyVersion(UavProfileVersion version) {
+        return org.hibernate.Hibernate.unproxy(version, UavProfileVersion.class);
+    }
+
+    private ProfileRevision profileRevision(UavProfileVersion version, UUID current, String createdByName) {
         return new ProfileRevision(
                 version.id,
                 version.versionNo,
                 version.id.equals(current),
                 version.createdBy,
+                createdByName,
                 version.createdAt,
                 version.changeReason,
                 version.specifications(),
