@@ -32,7 +32,9 @@ public enum Permission {
     OPERATING_CONFIG_UPDATE("operating-config:update"),
     /** Cấu hình của phần mềm (CFG-04). Chỉ ADMIN có, qua Permission.values(). */
     SYSTEM_SETTING_READ("system-setting:read"),
-    SYSTEM_SETTING_UPDATE("system-setting:update");
+    SYSTEM_SETTING_UPDATE("system-setting:update"),
+    /** Xem thời tiết của mọi cánh đồng (S4). Khách hàng không cần quyền này, họ chỉ xem cánh đồng của mình. */
+    WEATHER_READ("weather:read");
 
     private final String authority;
 
