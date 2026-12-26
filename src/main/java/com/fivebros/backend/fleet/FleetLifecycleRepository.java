@@ -5,7 +5,11 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -18,6 +22,18 @@ class FleetLifecycleRepository {
 
     FleetLifecycleRepository(JdbcClient jdbc) {
         this.jdbc = jdbc;
+    }
+
+    Map<UUID, String> actorNames(Stream<UUID> actors) {
+        var ids = actors.filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) return Map.of();
+        return jdbc
+                .sql("SELECT id, full_name FROM user_accounts WHERE id IN (:ids)")
+                .param("ids", ids)
+                .query((rs, row) -> Map.entry(rs.getObject("id", UUID.class), rs.getString("full_name")))
+                .list()
+                .stream()
+                .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
     List<InstalledBattery> installedBatteries(UUID drone) {
@@ -108,23 +124,30 @@ class FleetLifecycleRepository {
 
     List<StatusEvent> history(UUID drone) {
         return jdbc.sql("""
-                SELECT * FROM drone_status_events
-                WHERE drone_id = :drone ORDER BY changed_at DESC, id
+                SELECT e.*, u.full_name FROM drone_status_events e
+                LEFT JOIN user_accounts u ON u.id = e.changed_by
+                WHERE e.drone_id = :drone ORDER BY e.changed_at DESC, e.id
                 """)
                 .param("drone", drone)
                 .query((rs, row) -> new StatusEvent(
-                        rs.getString("previous_status"), rs.getString("new_status"),
-                        rs.getString("reason_code"), rs.getString("reason_detail"),
-                        rs.getObject("changed_by", UUID.class), instant(rs, "changed_at"),
-                        rs.getObject("maintenance_id", UUID.class), rs.getObject("record_id", UUID.class)))
+                        rs.getString("previous_status"),
+                        rs.getString("new_status"),
+                        rs.getString("reason_code"),
+                        rs.getString("reason_detail"),
+                        rs.getObject("changed_by", UUID.class),
+                        rs.getString("full_name"),
+                        instant(rs, "changed_at"),
+                        rs.getObject("maintenance_id", UUID.class),
+                        rs.getObject("record_id", UUID.class)))
                 .list();
     }
 
     List<InformationChange> informationHistory(UUID drone) {
         return jdbc.sql("""
                 SELECT fields.name, a.before_data ->> fields.name AS old_value,
-                       a.after_data ->> fields.name AS new_value, a.actor_id, a.occurred_at
+                       a.after_data ->> fields.name AS new_value, a.actor_id, a.occurred_at, u.full_name
                 FROM audit_events a
+                LEFT JOIN user_accounts u ON u.id = a.actor_id
                 CROSS JOIN (VALUES ('name'), ('uavProfile')) AS fields(name)
                 WHERE a.entity_type = 'DRONE' AND a.entity_key = :drone AND a.action_code = 'UPDATE'
                   AND a.before_data ->> fields.name IS DISTINCT FROM a.after_data ->> fields.name
@@ -136,6 +159,7 @@ class FleetLifecycleRepository {
                         rs.getString("old_value"),
                         rs.getString("new_value"),
                         rs.getObject("actor_id", UUID.class),
+                        rs.getString("full_name"),
                         instant(rs, "occurred_at")))
                 .list();
     }

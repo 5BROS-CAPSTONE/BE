@@ -87,6 +87,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
 
         getBody(techToken, "/uav-profiles/" + profileId + "/versions/1")
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.createdByName").isNotEmpty())
                 .andExpect(jsonPath("$.current").value(false));
         getBody(techToken, "/uav-profiles/" + profileId + "/versions/2")
                 .andExpect(status().isOk())
@@ -460,6 +461,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         String drone = "/drones/" + id;
         getBody(manager, drone + "/lifecycle")
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.history[0].changedByName").isNotEmpty())
                 .andExpect(jsonPath("$.history[0].previousStatus").value("CREATED"))
                 .andExpect(jsonPath("$.history[0].reasonCode").value("NO_BATTERIES"));
         postBody(technician, drone + "/available", Map.of("version", 0))
@@ -478,6 +480,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                         .content(body(start)))
                 .andExpect(status().isUnauthorized());
         var opened = read(postBody(technician, drone + "/maintenance", start)
+                .andExpect(jsonPath("$.openedByName").isNotEmpty())
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.status").value("OPEN"))
                 .andReturn()
