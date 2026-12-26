@@ -32,6 +32,11 @@ class AttachmentStorageConfiguration {
 
     private static class NotConfigured implements AttachmentStorage {
         @Override
+        public boolean configured() {
+            return false;
+        }
+
+        @Override
         public void save(String key, byte[] content, MediaType type) {
             throw unavailable();
         }

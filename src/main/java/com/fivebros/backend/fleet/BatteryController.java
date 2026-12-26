@@ -8,6 +8,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -72,6 +73,18 @@ public class BatteryController {
             @RequestPart("file") MultipartFile file, @AuthenticationPrincipal Jwt jwt) {
         var result = soh.importReadings(UUID.fromString(jwt.getSubject()), BatterySohImportFile.parse(file));
         return ResponseEntity.status(result.errors().isEmpty() ? 201 : 400).body(result);
+    }
+
+    /** File gốc của một lần import, để đối chiếu với số đã lưu. */
+    @GetMapping("/batteries/soh/imports/{batch}/file")
+    @PreAuthorize("hasAuthority('battery:read')")
+    public ResponseEntity<Resource> importedFile(@PathVariable UUID batch) {
+        var file = soh.importedFile(batch);
+        return ResponseEntity.ok()
+                .contentType(file.mediaType())
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=" + file.fileName())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(file.resource());
     }
 
     @GetMapping(value = "/batteries/soh/template", produces = "text/csv")

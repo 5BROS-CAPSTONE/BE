@@ -20,16 +20,31 @@ import org.apache.poi.ss.usermodel.CellType;
 import org.apache.poi.ss.usermodel.DateUtil;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.web.multipart.MultipartFile;
 
 import com.fivebros.backend.common.error.ApiException;
 
-record BatterySohImportFile(String reference, List<BatterySohImportFile.Row> rows) {
+record BatterySohImportFile(
+        String reference, List<BatterySohImportFile.Row> rows, byte[] content, BatterySohImportFile.Format format) {
     static final String HEADER = "serial,soh_percent,measured_on";
     private static final int MAX_ROWS = 2000;
     private static final long MAX_BYTES = 1024 * 1024;
     private static final String CSV_CELL = "(\"(?:[^\"]|\"\")*+\"|[^,\"]*)";
     private static final Pattern CSV_ROW = Pattern.compile(CSV_CELL + "," + CSV_CELL + "," + CSV_CELL);
+
+    enum Format {
+        CSV(".csv", new MediaType("text", "csv")),
+        XLSX(".xlsx", new MediaType("application", "vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+
+        final String extension;
+        final MediaType mediaType;
+
+        Format(String extension, MediaType mediaType) {
+            this.extension = extension;
+            this.mediaType = mediaType;
+        }
+    }
 
     record Row(int number, String serial, String percent, String measuredOn, String error) {}
 
@@ -42,15 +57,18 @@ record BatterySohImportFile(String reference, List<BatterySohImportFile.Row> row
         try {
             byte[] data = upload.getBytes();
             List<Row> rows;
-            if (lower.endsWith(".csv")) {
+            Format format;
+            if (lower.endsWith(Format.CSV.extension)) {
+                format = Format.CSV;
                 rows = csv(data);
-            } else if (lower.endsWith(".xlsx")) {
+            } else if (lower.endsWith(Format.XLSX.extension)) {
+                format = Format.XLSX;
                 rows = excel(data);
             } else {
                 throw invalid("SOH_IMPORT_FILE_TYPE", "Use a CSV or XLSX file");
             }
             if (rows.isEmpty()) throw invalid("SOH_IMPORT_EMPTY", "The file must contain at least one data row");
-            return new BatterySohImportFile(reference(data), List.copyOf(rows));
+            return new BatterySohImportFile(reference(data), List.copyOf(rows), data, format);
         } catch (IOException | POIXMLException | IllegalArgumentException e) {
             throw invalid("SOH_IMPORT_INVALID_FILE", "The CSV or XLSX file could not be read");
         }

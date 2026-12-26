@@ -162,8 +162,7 @@ class BatteryRecords {
         return new SohReading(id, percent, measuredAt, source, actor);
     }
 
-    UUID saveImportBatch(String fileReference, UUID actor, Instant now, int rows) {
-        UUID batch = UUID.randomUUID();
+    void saveImportBatch(UUID batch, String fileReference, UUID actor, Instant now, int rows) {
         jdbc.sql("""
                 INSERT INTO battery_import_batches
                     (id, storage_key, imported_by, imported_at, status, total_row_count,
@@ -176,7 +175,16 @@ class BatteryRecords {
                 .param("now", Timestamp.from(now))
                 .param("rows", rows)
                 .update();
-        return batch;
+    }
+
+    record ImportFile(String key, Instant importedAt) {}
+
+    Optional<ImportFile> importFile(UUID batch) {
+        return jdbc.sql("SELECT storage_key, imported_at FROM battery_import_batches WHERE id = :id")
+                .param("id", batch)
+                .query((rs, row) ->
+                        new ImportFile(rs.getString(1), rs.getTimestamp(2).toInstant()))
+                .optional();
     }
 
     Optional<Installation> activeInstallation(UUID batteryId) {
