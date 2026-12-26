@@ -23,6 +23,8 @@ import com.fivebros.backend.security.Role;
  *       rồi thì Manager đã tiếp nhận (assignedManagerId) chỉ còn xem và trao đổi. Phiếu chưa có ai tiếp nhận thì Manager
  *       nào cũng nhận được.
  *   <li>Operator chỉ thấy phiếu có lượt bay đang giao cho mình và chỉ thao tác trên lượt bay đó.
+ *   <li>Expert chỉ thấy phiếu đang hoặc đã từng giao cho mình; đang giữ phiếu thì trao đổi nội bộ và trả phiếu về
+ *       Manager, không quyết định thay Manager.
  * </ul>
  *
  * <p>Không được xem thì trả 404 như phiếu không tồn tại, để không lộ mã phiếu của người khác; nhật ký
@@ -67,6 +69,37 @@ public class TicketAccessService {
         }
     }
 
+    /** Phiếu đang ở lượt Expert này, để gửi ý kiến và trả lại Manager. */
+    void requireAssignedExpert(UUID actorId, Ticket ticket) {
+        requireView(actorId, ticket);
+        if (roleOf(actorId) != Role.EXPERT || !actorId.equals(ticket.currentAssigneeId)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN, "TICKET_NOT_ASSIGNED", "Only the assigned expert can return this ticket");
+        }
+    }
+
+    /** Manager đã tiếp nhận phiếu, dù phiếu đang giao cho người khác. */
+    void requireAcceptingManager(UUID actorId, Ticket ticket) {
+        requireView(actorId, ticket);
+        if (roleOf(actorId) != Role.MANAGER || !actorId.equals(ticket.assignedManagerId)) {
+            throw new ApiException(
+                    HttpStatus.FORBIDDEN,
+                    "TICKET_NOT_RESPONSIBLE",
+                    "Only the manager who accepted this ticket can take it back");
+        }
+    }
+
+    boolean isExpert(UUID actorId) {
+        return roleOf(actorId) == Role.EXPERT;
+    }
+
+    /** Người đang giữ phiếu có phải Manager còn hoạt động không; tài khoản đã khóa thì coi như không. */
+    boolean isActiveManager(UUID userId) {
+        return users.findById(userId)
+                .filter(user -> user.isActive() && user.getRoles().contains(Role.MANAGER))
+                .isPresent();
+    }
+
     /** Được sửa, gửi, phản hồi, hủy hoặc đóng phiếu với tư cách khách hàng sở hữu phiếu. */
     public void requireOwner(UUID actorId, UUID ticketId) {
         requireOwner(actorId, find(ticketId));
@@ -102,10 +135,22 @@ public class TicketAccessService {
         return switch (role) {
             case CUSTOMER -> actorId.equals(ticket.customerId);
             // Bản nháp là của riêng người tạo cho tới khi gửi.
-            case ADMIN, MANAGER -> ticket.status != TicketStatus.DRAFT || actorId.equals(ticket.createdBy);
+            case ADMIN, MANAGER -> !neverSent(ticket) || actorId.equals(ticket.createdBy);
             case OPERATOR -> tickets.hasRecordAssignedTo(ticket.id, actorId);
-            case EXPERT, TECHNICIAN -> false;
+            case EXPERT ->
+                actorId.equals(ticket.currentAssigneeId)
+                        || tickets.findTicketsHandedTo(actorId).contains(ticket.id);
+            case TECHNICIAN -> false;
         };
+    }
+
+    /** Bản nháp, hoặc bản nháp khách đã hủy trước khi gửi. */
+    private static boolean neverSent(Ticket ticket) {
+        return ticket.status == TicketStatus.DRAFT
+                || ticket.status == TicketStatus.CANCELLED
+                        && ticket.submittedAt == null
+                        && ticket.assignedManagerId == null
+                        && ticket.acceptedAt == null;
     }
 
     /** Đọc từ database chứ không từ JWT, để đổi role hoặc khóa tài khoản có hiệu lực ngay. */

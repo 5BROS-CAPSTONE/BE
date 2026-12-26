@@ -33,7 +33,8 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
             "drone:read",
             "mission-type:read",
             "operating-config:read",
-            "uav-profile:read");
+            "uav-profile:read",
+            "weather:read");
 
     @Test
     void adminReceivesEveryPermissionExceptExpertConfigAndFleetWrites() throws Exception {
@@ -46,7 +47,8 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
                 Permission.DRONE_CREATE,
                 Permission.DRONE_UPDATE,
                 Permission.BATTERY_CREATE,
-                Permission.BATTERY_UPDATE);
+                Permission.BATTERY_UPDATE,
+                Permission.WEATHER_READ);
         List<String> everyPermission = Arrays.stream(Permission.values())
                 .filter(permission -> !withheld.contains(permission))
                 .map(Permission::authority)
@@ -74,7 +76,8 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
                         "uav-profile:create",
                         "uav-profile:read",
                         "uav-profile:retire",
-                        "uav-profile:update"));
+                        "uav-profile:update",
+                        "weather:read"));
         assertPermissions(
                 login(account(Role.TECHNICIAN)),
                 Role.TECHNICIAN,
@@ -98,14 +101,14 @@ class PermissionsIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
-    void operatorOnlyReadsTheOperatingConfig() throws Exception {
-        assertPermissions(login(operator), Role.OPERATOR, List.of("operating-config:read"));
+    void operatorOnlyReadsTheOperatingConfigAndWeather() throws Exception {
+        assertPermissions(login(operator), Role.OPERATOR, List.of("operating-config:read", "weather:read"));
     }
 
     @Test
     void roleChangeIsVisibleOnTheNextCallWithTheSameToken() throws Exception {
         String token = login(operator);
-        assertPermissions(token, Role.OPERATOR, List.of("operating-config:read"));
+        assertPermissions(token, Role.OPERATOR, List.of("operating-config:read", "weather:read"));
 
         mvc.perform(put("/api/v1/users/" + operator.getId() + "/roles")
                         .header("Authorization", bearer(login(admin)))

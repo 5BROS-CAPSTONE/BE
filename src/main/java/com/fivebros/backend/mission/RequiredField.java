@@ -12,7 +12,15 @@ public enum RequiredField {
     CROP_STAGE("cropStage"),
     TIME_WINDOW("timeWindow"),
     MATERIAL("material"),
-    NOTE("note");
+    NOTE("note"),
+    /** Mục đích của Phun, Bón; mục tiêu của Khảo sát. */
+    PURPOSE("purpose"),
+    /** Kết quả khách muốn nhận sau khi khảo sát. */
+    EXPECTED_OUTPUT("expectedOutput"),
+    /** Tổng dung dịch phun, lít. */
+    SPRAY_VOLUME("sprayVolumeL"),
+    /** Tổng khối lượng phân, kg. */
+    FERTILIZER_MASS("fertilizerMassKg");
 
     private final String key;
 

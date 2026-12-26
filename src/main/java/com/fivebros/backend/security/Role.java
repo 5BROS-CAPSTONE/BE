@@ -16,7 +16,8 @@ public enum Role {
                     Permission.DRONE_CREATE,
                     Permission.DRONE_UPDATE,
                     Permission.BATTERY_CREATE,
-                    Permission.BATTERY_UPDATE))),
+                    Permission.BATTERY_UPDATE,
+                    Permission.WEATHER_READ))),
     MANAGER(
             "Mission Manager",
             Set.of(
@@ -27,7 +28,8 @@ public enum Role {
                     Permission.DRONE_READ,
                     Permission.MISSION_TYPE_READ,
                     Permission.OPERATING_CONFIG_READ,
-                    Permission.AUDIT_READ_OPERATIONS)),
+                    Permission.AUDIT_READ_OPERATIONS,
+                    Permission.WEATHER_READ)),
     EXPERT(
             "Domain & Safety Expert",
             Set.of(
@@ -38,8 +40,9 @@ public enum Role {
                     Permission.MISSION_TYPE_READ,
                     Permission.MISSION_TYPE_UPDATE_CAPABILITIES,
                     Permission.OPERATING_CONFIG_READ,
-                    Permission.OPERATING_CONFIG_UPDATE)),
-    OPERATOR("Drone Operator / Pilot", Set.of(Permission.OPERATING_CONFIG_READ)),
+                    Permission.OPERATING_CONFIG_UPDATE,
+                    Permission.WEATHER_READ)),
+    OPERATOR("Drone Operator / Pilot", Set.of(Permission.OPERATING_CONFIG_READ, Permission.WEATHER_READ)),
     TECHNICIAN(
             "Maintenance Technician",
             Set.of(

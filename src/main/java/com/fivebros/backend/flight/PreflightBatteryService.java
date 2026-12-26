@@ -7,7 +7,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -28,8 +27,6 @@ import com.fivebros.backend.flight.dto.PreflightBatteryDtos.*;
 @Service
 @Transactional(readOnly = true)
 class PreflightBatteryService {
-    private static final Set<String> PRE_FLIGHT = Set.of("PLANNED", "ASSESSED", "APPROVED");
-
     private final PreflightBatteryRepository data;
     private final BatterySohService sohService;
     private final AuditService audit;
@@ -137,7 +134,7 @@ class PreflightBatteryService {
                     "PREFLIGHT_OPERATOR_REQUIRED",
                     "Only the assigned operator may check batteries");
         }
-        if (!PRE_FLIGHT.contains(plan.recordStatus())) {
+        if (!FlightRecordStatus.PLANNED.name().equals(plan.recordStatus())) {
             throw conflict("PREFLIGHT_RECORD_CLOSED", "The flight record is no longer in preflight");
         }
         return plan;

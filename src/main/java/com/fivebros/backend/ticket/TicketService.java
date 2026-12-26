@@ -10,6 +10,7 @@ import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.data.domain.Page;
@@ -26,10 +27,16 @@ import com.fivebros.backend.area.dto.PolygonGeometry;
 import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.error.ApiException;
+import com.fivebros.backend.planning.FleetPlanImpact;
+import com.fivebros.backend.security.Role;
 import com.fivebros.backend.ticket.dto.TicketDtos.*;
 
 @Service
 class TicketService {
+    private static final Set<TicketStatus> BEFORE_ACCEPTANCE = Set.of(DRAFT, SUBMITTED, UNDER_REVIEW, NEEDS_INFO);
+    /** Đổi người xử lý giữa nhân viên: khách không thấy, và làm được cả khi đang chờ quyết định hủy. */
+    private static final Set<Action> HANDOFFS = Set.of(Action.ASSIGN, Action.RECALL, Action.RETURN_TO_MANAGER);
+
     private final TicketRepository tickets;
     private final TicketRevisionRepository revisions;
     private final TicketRequirements requirements;
@@ -39,6 +46,7 @@ class TicketService {
     private final AuditService audit;
     private final AreaService areas;
     private final TicketAccessService access;
+    private final FleetPlanImpact plans;
 
     TicketService(
             TicketRepository tickets,
@@ -49,7 +57,8 @@ class TicketService {
             Clock clock,
             AuditService audit,
             AreaService areas,
-            TicketAccessService access) {
+            TicketAccessService access,
+            FleetPlanImpact plans) {
         this.tickets = tickets;
         this.revisions = revisions;
         this.requirements = requirements;
@@ -59,15 +68,23 @@ class TicketService {
         this.audit = audit;
         this.areas = areas;
         this.access = access;
+        this.plans = plans;
     }
 
     @Transactional
     public Summary createDraft(UUID customer, CreateDraft request) {
+        if (request.requestId() != null) {
+            Ticket existing = tickets.findById(request.requestId()).orElse(null);
+            if (existing != null) {
+                if (!customer.equals(existing.createdBy)) throw duplicateRequest();
+                return describe(existing, customer);
+            }
+        }
         Instant now = now();
         data.ensureCustomerProfile(customer);
         Ticket ticket = new Ticket();
-        ticket.id = UUID.randomUUID();
-        ticket.code = "TKT-" + ticket.id;
+        ticket.id = request.requestId() == null ? UUID.randomUUID() : request.requestId();
+        ticket.code = data.nextCode(request.kind());
         ticket.title = request.title().strip();
         ticket.ticketType = request.kind().name();
         ticket.source = "CUSTOMER";
@@ -81,7 +98,7 @@ class TicketService {
         ObjectNode details = json.createObjectNode().put("code", ticket.code).put("toStatus", DRAFT.name());
         data.event(ticket, customer, customer, "DRAFT_CREATED", null, details, now);
         audit(ticket, customer, AuditCodes.Action.CREATE, null, snapshot(ticket), null);
-        return summary(ticket);
+        return describe(ticket, customer);
     }
 
     @Transactional
@@ -92,6 +109,7 @@ class TicketService {
         if (ticket.status != DRAFT && !supplement) {
             throw conflict("Only drafts and requests for pre-acceptance information can be edited here");
         }
+        requireNoPendingCancellation(ticket);
         Instant now = now();
         if (request.field() != null) {
             requireKind(ticket, Kind.FIELD_REQUEST);
@@ -99,6 +117,9 @@ class TicketService {
         }
         if (request.mission() != null) {
             requireKind(ticket, Kind.MISSION_REQUEST);
+            if (supplement) {
+                requirements.requireBookableIfMoved(ticket, RequirementRevisionStatus.DRAFT, request.mission(), now);
+            }
             requirements.saveDraft(ticket, request.mission(), now);
         }
         ticket.title = request.title().strip();
@@ -108,24 +129,33 @@ class TicketService {
         ObjectNode saved = snapshot(ticket);
         saved.put("savedField", request.field() != null).put("savedMission", request.mission() != null);
         audit(ticket, customer, AuditCodes.Action.UPDATE, null, saved, null);
-        return summary(ticket);
+        return describe(ticket, customer);
     }
 
     @Transactional(readOnly = true)
-    public Page<Summary> list(UUID actor, boolean customer, Pageable page) {
-        return (customer ? tickets.findByCustomerId(actor, page) : tickets.findManagerQueue(actor, page))
-                .map(TicketService::summary);
+    public Page<Summary> list(UUID actor, boolean customer, TicketFilter filter, Pageable page) {
+        Set<UUID> handedTo = !customer && access.isExpert(actor) ? tickets.findTicketsHandedTo(actor) : null;
+        Page<Ticket> found = tickets.findAll(filter.forActor(actor, customer, handedTo), page);
+        Map<UUID, Labels> labels = data.labels(found.map(ticket -> ticket.id).getContent(), customer);
+        return found.map(ticket -> summaryFor(ticket, labels.get(ticket.id), actor));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Assignee> assignees(UUID actor) {
+        return data.assignees(actor);
     }
 
     @Transactional(readOnly = true)
     public Detail detail(UUID id, UUID actor, boolean customer) {
         Ticket ticket = visible(id, actor);
+        Summary summary = describe(ticket, actor);
         return new Detail(
-                summary(ticket),
+                summary,
                 data.field(id).orElse(null),
                 revisions.findByTicketIdOrderByRevisionNo(id).stream()
                         .map(revision -> requirements.view(revision, isMission(ticket)))
-                        .toList());
+                        .toList(),
+                data.currentField(summary.labels().fieldId()).orElse(null));
     }
 
     @Transactional(readOnly = true)
@@ -143,26 +173,51 @@ class TicketService {
     @Transactional
     public Comment addComment(UUID id, UUID actor, boolean customer, CommentInput comment) {
         Ticket ticket = visible(id, actor);
-        Comment added = data.addComment(id, actor, customer, comment.content().strip(), clock.instant());
-        audit(ticket, actor, AuditCodes.Action.COMMENT, null, Map.of("commentId", added.id()), null);
+        boolean internal = !customer && (Boolean.TRUE.equals(comment.internal()) || access.isExpert(actor));
+        Comment added =
+                data.addComment(id, actor, customer, internal, comment.content().strip(), clock.instant());
+        audit(
+                ticket,
+                actor,
+                AuditCodes.Action.COMMENT,
+                null,
+                Map.of("commentId", added.id(), "internal", internal),
+                null);
         return added;
     }
 
     @Transactional
     public Summary act(UUID id, UUID actor, Command command) {
+        boolean submit = command.action() == Action.SUBMIT && command.requestId() != null;
+        if (submit) {
+            Ticket sent = tickets.lockById(id).orElseThrow(TicketAccessService::notFound);
+            access.requireOwner(actor, sent);
+            // Khách bấm lại khi mạng chậm: phiếu đã gửi rồi nên trả kết quả cũ, không báo lỗi phiên bản.
+            if (command.requestId().equals(sent.submitRequestId)) return describe(sent, actor);
+        }
+        if (command.action() == Action.RECALL && command.requestId() != null) {
+            Ticket recalled = tickets.lockById(id).orElseThrow(TicketAccessService::notFound);
+            access.requireView(actor, recalled);
+            if (data.recalled(id, actor, command.requestId())) return describe(recalled, actor);
+        }
         Ticket ticket = locked(id, actor, command.version());
         TicketStatus before = ticket.status;
         ObjectNode auditBefore = snapshot(ticket);
         UUID previousAssignee = ticket.currentAssigneeId;
         Instant now = now();
         ObjectNode event = json.createObjectNode();
+        boolean handoff = HANDOFFS.contains(command.action());
+        if (!handoff) requireNoPendingCancellation(ticket);
         switch (command.action()) {
             case SUBMIT -> {
                 requireCustomer(ticket, actor);
                 requireStatus(ticket, DRAFT);
                 validateSubmission(ticket);
+                if (isMission(ticket)) MissionSlot.requireUpcoming(missionDraft(ticket).requestedEndAt, now);
                 ticket.status = SUBMITTED;
+                event.set("submitted", submittedContent(ticket));
                 ticket.submittedAt = now;
+                ticket.submitRequestId = command.requestId();
                 ticket.currentAssigneeId = ticket.assignedManagerId;
             }
             case START_REVIEW -> startReview(ticket, actor);
@@ -181,7 +236,10 @@ class TicketService {
                     throw conflict("Respond to the pending revision");
                 }
                 requireText(command.content(), "Provide the requested information");
-                if (ticket.acceptedAt == null) validateSubmission(ticket);
+                if (ticket.acceptedAt == null) {
+                    validateSubmission(ticket);
+                    event.set("submitted", submittedContent(ticket));
+                }
                 returnToManager(ticket, ticket.acceptedAt == null ? SUBMITTED : IN_PROGRESS);
             }
             case ACCEPT -> accept(ticket, actor, now);
@@ -194,17 +252,9 @@ class TicketService {
                 ticket.resolutionReason = command.reason().strip();
                 ticket.currentAssigneeId = null;
             }
-            case ASSIGN -> {
-                access.requireProcess(actor, ticket);
-                requireStatus(ticket, IN_PROGRESS);
-                if (command.recipientId() == null || !data.activeManager(command.recipientId())) {
-                    throw invalid("Select an active mission manager");
-                }
-                if (command.recipientId().equals(ticket.currentAssigneeId)) {
-                    throw conflict("The ticket is already assigned to that manager");
-                }
-                ticket.currentAssigneeId = command.recipientId();
-            }
+            case ASSIGN -> assign(ticket, actor, command.recipientId());
+            case RECALL -> recall(ticket, actor, command, event);
+            case RETURN_TO_MANAGER -> returnFromExpert(ticket, actor, command.content(), now);
             case PROPOSE_CHANGE -> proposeChange(ticket, actor, command, event, now);
             case ACCEPT_CHANGE, REQUEST_CHANGES -> respondToChange(ticket, actor, command, event, now);
             case RESOLVE -> resolve(ticket, actor, command, now);
@@ -214,11 +264,12 @@ class TicketService {
                 ticket.status = CLOSED;
                 ticket.closedAt = now;
                 ticket.closedBy = actor;
-                ticket.currentAssigneeId = null;
+                ticket.currentAssigneeId = ticket.assignedManagerId;
             }
             case REOPEN -> {
                 requireCustomer(ticket, actor);
                 requireStatus(ticket, RESOLVED);
+                requireText(command.reason(), "Explain what must be done again");
                 returnToManager(ticket, RE_OPEN);
             }
             case START_REWORK -> {
@@ -227,7 +278,7 @@ class TicketService {
                 ticket.status = IN_PROGRESS;
                 event.put("nextWorkflow", isMission(ticket) ? "C2" : "S7");
             }
-            case CANCEL -> cancel(ticket, actor, command.reason());
+            case CANCEL -> cancel(ticket, actor, command.reason(), now);
         }
         event.put("fromStatus", before.name()).put("toStatus", ticket.status.name());
         if (command.content() != null) event.put("content", command.content().strip());
@@ -237,18 +288,29 @@ class TicketService {
         touch(ticket, actor, now);
         tickets.flush();
         UUID recipient = Objects.equals(previousAssignee, ticket.currentAssigneeId) ? null : ticket.currentAssigneeId;
-        UUID eventId = data.event(ticket, actor, recipient, command.action().name(), command.reason(), event, now);
+        UUID eventId =
+                data.event(ticket, actor, recipient, command.action().name(), command.reason(), event, now, !handoff);
         audit(ticket, actor, command.action().name(), auditBefore, snapshot(ticket), command.reason());
         switch (command.action()) {
-            case SUBMIT, ACCEPT, REJECT, REQUEST_INFORMATION, PROPOSE_CHANGE, RESOLVE, CANCEL ->
+            case CANCEL -> {
+                if (actor.equals(ticket.customerId)) {
+                    if (ticket.assignedManagerId != null)
+                        data.notifyStaff(ticket, ticket.assignedManagerId, "CUSTOMER_CANCELLED", now);
+                } else data.notifyCustomer(ticket, command.action().name(), eventId, now);
+            }
+            case SUBMIT, ACCEPT, REJECT, REQUEST_INFORMATION, PROPOSE_CHANGE, RESOLVE ->
                 data.notifyCustomer(ticket, command.action().name(), eventId, now);
-            case ASSIGN, REOPEN, ACCEPT_CHANGE, REQUEST_CHANGES, PROVIDE_INFORMATION -> {
+            case ASSIGN, RETURN_TO_MANAGER, REOPEN, ACCEPT_CHANGE, REQUEST_CHANGES, PROVIDE_INFORMATION -> {
                 if (recipient != null)
-                    data.notifyManager(ticket, recipient, command.action().name(), now);
+                    data.notifyStaff(ticket, recipient, command.action().name(), now);
+            }
+            case RECALL -> {
+                data.notifyStaff(ticket, previousAssignee, "ASSIGNMENT_RECALLED", now);
+                data.notifyStaff(ticket, actor, command.action().name(), now);
             }
             default -> {}
         }
-        return summary(ticket);
+        return describe(ticket, actor);
     }
 
     @Transactional
@@ -357,7 +419,39 @@ class TicketService {
         else requirements.recordAcceptedField(ticket, actor, now);
         ticket.acceptedAt = now;
         ticket.acceptedBy = actor;
+        // Người bấm tiếp nhận chịu trách nhiệm, kể cả khi người khác đã mở xem xét trước đó.
+        ticket.assignedManagerId = actor;
         ticket.status = IN_PROGRESS;
+    }
+
+    private void assign(Ticket ticket, UUID actor, UUID recipient) {
+        access.requireProcess(actor, ticket);
+        requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS, RE_OPEN);
+        if (data.assignees(actor).stream().noneMatch(person -> person.id().equals(recipient))) {
+            throw invalid("Select another active manager or an active expert");
+        }
+        ticket.currentAssigneeId = recipient;
+    }
+
+    /** Trạng thái, kế hoạch và Operator giữ nguyên; không cần người đang giữ phiếu đồng ý. */
+    private void recall(Ticket ticket, UUID actor, Command command, ObjectNode event) {
+        access.requireAcceptingManager(actor, ticket);
+        if (ticket.acceptedAt == null) throw conflict("This ticket has not been accepted yet");
+        requireAnyStatus(ticket, IN_PROGRESS, RE_OPEN);
+        if (ticket.currentAssigneeId == null) throw conflict("This ticket is not assigned to anyone");
+        if (actor.equals(ticket.currentAssigneeId)) throw conflict("You are already processing this ticket");
+        requireText(command.reason(), "Explain why you are taking the ticket back");
+        ticket.currentAssigneeId = actor;
+        if (command.requestId() != null)
+            event.put("requestId", command.requestId().toString());
+    }
+
+    private void returnFromExpert(Ticket ticket, UUID actor, String opinion, Instant now) {
+        access.requireAssignedExpert(actor, ticket);
+        requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS, RE_OPEN);
+        requireText(opinion, "Enter your professional opinion before returning the ticket");
+        data.addComment(ticket.id, actor, false, true, opinion.strip(), now);
+        returnToManager(ticket, ticket.status);
     }
 
     private void proposeChange(Ticket ticket, UUID actor, Command command, ObjectNode event, Instant now) {
@@ -398,8 +492,19 @@ class TicketService {
             revision.confirmedBy = actor;
             requirements.apply(ticket, revision, actor, now);
         } else {
-            requireText(command.content(), "Describe the requested changes");
+            boolean schedule = command.requestedDate() != null || command.requestedSlot() != null;
+            if (schedule && !isMission(ticket)) throw invalid("A field request has no preferred schedule");
+            if (!schedule) requireText(command.content(), "Enter the day, time slot or content you want changed");
             requireText(command.reason(), "Explain the requested changes");
+            if (command.requestedDate() != null) {
+                MissionSlot.requireNotPast(command.requestedDate(), now);
+                event.put("requestedDate", command.requestedDate().toString());
+            }
+            if (command.requestedSlot() != null) {
+                if (command.requestedDate() != null)
+                    MissionSlot.requireUpcoming(command.requestedSlot().endsAt(command.requestedDate()), now);
+                event.put("requestedSlot", command.requestedSlot().name());
+            }
             revision.revisionStatus = RequirementRevisionStatus.REJECTED;
         }
         revision.customerResponse = command.action().name();
@@ -419,6 +524,12 @@ class TicketService {
             throw conflict("Execute the field work before resolving the ticket as completed");
         }
         if (command.outcome() != Outcome.COMPLETED) requireText(command.reason(), "Explain why work is ending");
+        if (isMission(ticket) && data.hasUnfinishedFlight(ticket.id)) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "FLIGHT_NOT_FINISHED",
+                    "Finish or cancel every planned flight before sending the result to the customer");
+        }
         ticket.resolutionOutcome = command.outcome().name();
         ticket.resolutionReason = command.reason();
         ticket.resolvedAt = now;
@@ -426,17 +537,58 @@ class TicketService {
         handOverToCustomer(ticket, RESOLVED);
     }
 
-    private void cancel(Ticket ticket, UUID actor, String reason) {
-        access.requireProcess(actor, ticket);
-        requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS);
-        requireText(reason, "A cancellation reason is required");
-        if (data.hasWorkToReconcile(ticket.id)) {
-            throw conflict("Reconcile the field work or flight records before cancelling the ticket");
+    private void cancel(Ticket ticket, UUID actor, String reason, Instant now) {
+        if (actor.equals(ticket.customerId)) {
+            cancelBeforeAcceptance(ticket, actor, reason);
+            return;
         }
+        access.requireProcess(actor, ticket);
+        requireAnyStatus(ticket, UNDER_REVIEW, IN_PROGRESS, RE_OPEN);
+        requireText(reason, "A cancellation reason is required");
+        if (isMission(ticket)) cancelFlights(ticket, reason.strip(), actor, now);
+        else if (data.fieldWorkRecorded(ticket.id)) {
+            throw conflict("Reconcile the field work before cancelling the ticket");
+        }
+        markCancelled(ticket, reason);
+    }
+
+    /** Trả lại lịch của các lượt chưa bay; còn lượt đang bay thì chưa hủy phiếu được. */
+    void cancelFlights(Ticket ticket, String reason, UUID actor, Instant now) {
+        if (!plans.cancelTicketFlights(ticket.id, reason, actor, now)) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "FLIGHT_IN_PROGRESS",
+                    "Wait for the flight in progress to finish before cancelling the ticket");
+        }
+    }
+
+    /** Khách tự hủy, kể cả khi phiếu đang ở phía Manager, miễn là chưa ai tiếp nhận. */
+    private void cancelBeforeAcceptance(Ticket ticket, UUID actor, String reason) {
+        access.requireOwner(actor, ticket);
+        requireKind(ticket, Kind.MISSION_REQUEST);
+        if (ticket.acceptedAt != null) {
+            throw conflict("This ticket has been accepted. Send a cancellation request instead");
+        }
+        if (!BEFORE_ACCEPTANCE.contains(ticket.status)) throw conflict("This ticket can no longer be cancelled");
+        requireText(reason, "A cancellation reason is required");
+        markCancelled(ticket, reason);
+    }
+
+    static void markCancelled(Ticket ticket, String reason) {
         ticket.resolutionOutcome = "CANCELLED";
         ticket.resolutionReason = reason.strip();
         ticket.currentAssigneeId = null;
         ticket.status = CANCELLED;
+    }
+
+    /** Khách đã xin hủy thì Manager phải quyết định trước; bình luận vẫn gửi được. */
+    void requireNoPendingCancellation(Ticket ticket) {
+        if (data.pendingCancellation(ticket.id).isPresent()) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    "CANCELLATION_PENDING",
+                    "Decide the customer's cancellation request before doing anything else");
+        }
     }
 
     private void validateSubmission(Ticket ticket) {
@@ -445,6 +597,14 @@ class TicketService {
         } else {
             requirements.validateFieldSubmission(ticket);
         }
+    }
+
+    /** Nội dung khách xác nhận khi gửi; giữ trong lịch sử vì bản nháp bị ghi đè khi khách bổ sung. */
+    private ObjectNode submittedContent(Ticket ticket) {
+        ObjectNode content = json.createObjectNode().put("title", ticket.title);
+        if (isMission(ticket)) content.set("mission", json.valueToTree(requirements.input(missionDraft(ticket))));
+        else content.set("field", json.valueToTree(data.field(ticket.id).orElseThrow()));
+        return content;
     }
 
     private TicketRequirementRevision missionDraft(Ticket ticket) {
@@ -489,7 +649,7 @@ class TicketService {
         }
     }
 
-    private static void requireKind(Ticket ticket, Kind kind) {
+    static void requireKind(Ticket ticket, Kind kind) {
         if (!kind.name().equals(ticket.ticketType)) throw invalid("This operation is for " + kind);
     }
 
@@ -497,13 +657,12 @@ class TicketService {
         if (ticket.status != expected) throw conflict("This operation requires " + expected);
     }
 
-    private static void requireAnyStatus(Ticket ticket, TicketStatus first, TicketStatus second) {
-        if (ticket.status != first && ticket.status != second) {
-            throw conflict("This operation requires " + first + " or " + second);
-        }
+    private static void requireAnyStatus(Ticket ticket, TicketStatus... allowed) {
+        List<TicketStatus> expected = List.of(allowed);
+        if (!expected.contains(ticket.status)) throw conflict("This operation requires one of " + expected);
     }
 
-    private static void requireText(String value, String message) {
+    static void requireText(String value, String message) {
         if (blank(value)) throw invalid(message);
     }
 
@@ -516,9 +675,9 @@ class TicketService {
         audit.recordForTicket(ticket.id, actor, AuditCodes.Entity.TICKET, ticket.id, action, before, after, reason);
     }
 
-    private ObjectNode snapshot(Ticket ticket) {
+    ObjectNode snapshot(Ticket ticket) {
         return audit.pick(
-                summary(ticket),
+                summary(ticket, null, ticket.currentAssigneeId),
                 "code",
                 "kind",
                 "status",
@@ -527,16 +686,56 @@ class TicketService {
                 "resolutionOutcome");
     }
 
-    private static void touch(Ticket ticket, UUID actor, Instant now) {
+    static void touch(Ticket ticket, UUID actor, Instant now) {
         ticket.updatedBy = actor;
         ticket.updatedAt = now;
     }
 
-    private Instant now() {
+    Instant now() {
         return clock.instant().truncatedTo(ChronoUnit.MICROS);
     }
 
-    private static Summary summary(Ticket ticket) {
+    private static ApiException duplicateRequest() {
+        return new ApiException(HttpStatus.CONFLICT, "REQUEST_ID_USED", "Use a new request ID");
+    }
+
+    /** Phiếu kèm tên để trả ra API; gọi sau khi đã flush. */
+    Summary describe(Ticket ticket, UUID viewer) {
+        return summaryFor(
+                ticket,
+                data.labels(List.of(ticket.id), viewer.equals(ticket.customerId))
+                        .get(ticket.id),
+                viewer);
+    }
+
+    /** Giao phiếu giữa nhân viên là việc nội bộ: khách chỉ thấy Manager phụ trách, không thấy ai đang giữ phiếu. */
+    private static Summary summaryFor(Ticket ticket, Labels labels, UUID viewer) {
+        boolean handedInside = viewer.equals(ticket.customerId)
+                && ticket.currentAssigneeId != null
+                && !viewer.equals(ticket.currentAssigneeId);
+        if (!handedInside) return summary(ticket, labels, ticket.currentAssigneeId);
+        Labels shown = new Labels(
+                labels.customerName(),
+                labels.assignedManagerName(),
+                labels.assignedManagerName(),
+                labels.fieldId(),
+                labels.fieldName(),
+                labels.requestedStartAt(),
+                labels.requestedEndAt(),
+                labels.updatedAt(),
+                Role.MANAGER,
+                labels.missionTypeId(),
+                labels.missionTypeCode(),
+                labels.missionTypeName(),
+                labels.fieldAction(),
+                labels.fieldAreaM2(),
+                labels.customerTask(),
+                labels.customerTaskReason(),
+                labels.cancellationReason());
+        return summary(ticket, shown, ticket.assignedManagerId);
+    }
+
+    private static Summary summary(Ticket ticket, Labels labels, UUID currentAssignee) {
         return new Summary(
                 ticket.id,
                 ticket.code,
@@ -545,7 +744,7 @@ class TicketService {
                 ticket.status,
                 ticket.customerId,
                 ticket.assignedManagerId,
-                ticket.currentAssigneeId,
+                currentAssignee,
                 ticket.acceptedAt,
                 ticket.submittedAt,
                 ticket.resolvedAt,
@@ -553,10 +752,11 @@ class TicketService {
                 ticket.closedBy,
                 ticket.resolutionOutcome,
                 ticket.resolutionReason,
-                ticket.version);
+                ticket.version,
+                labels);
     }
 
-    private static ApiException conflict(String message) {
+    static ApiException conflict(String message) {
         return new ApiException(HttpStatus.CONFLICT, "TICKET_STATE_CONFLICT", message);
     }
 }

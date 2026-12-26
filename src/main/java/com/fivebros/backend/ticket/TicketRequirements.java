@@ -1,6 +1,7 @@
 package com.fivebros.backend.ticket;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -14,6 +15,7 @@ import com.fivebros.backend.area.BoundaryService;
 import com.fivebros.backend.area.dto.BoundaryPreview;
 import com.fivebros.backend.area.dto.PolygonGeometry;
 import com.fivebros.backend.common.error.ApiException;
+import com.fivebros.backend.mission.RequiredField;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldAction;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldInput;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldView;
@@ -22,6 +24,9 @@ import com.fivebros.backend.ticket.dto.TicketDtos.Revision;
 
 @Component
 class TicketRequirements {
+    private static final List<RequiredField> AMOUNTS =
+            List.of(RequiredField.SPRAY_VOLUME, RequiredField.FERTILIZER_MASS);
+
     private final TicketData data;
     private final TicketRevisionRepository revisions;
     private final BoundaryService boundaries;
@@ -103,7 +108,7 @@ class TicketRequirements {
                                     || current.declaredAreaM2() == null
                                     || request.areaM2().compareTo(current.declaredAreaM2()) != 0);
         }
-        if (needsDocument && data.landDocumentCount(ticket.id, ticket.customerId) == 0) {
+        if (needsDocument && data.documentCount(ticket.id, ticket.customerId) == 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "LAND_DOCUMENT_REQUIRED", "Attach a valid land document");
         }
     }
@@ -138,6 +143,7 @@ class TicketRequirements {
 
     TicketRequirementRevision propose(Ticket ticket, MissionInput input, UUID actor, String reason, Instant now) {
         validateMissionSubmission(ticket, input);
+        requireBookableIfMoved(ticket, RequirementRevisionStatus.APPLIED, input, now);
         TicketRequirementRevision revision = pendingRevision(ticket, actor, reason, now);
         copy(input, revision);
         return revisions.save(revision);
@@ -233,13 +239,33 @@ class TicketRequirements {
                 json.readTree(revision.termsSnapshot));
     }
 
+    /** Chỉ kiểm tra khi đổi ngày: giữ ngày cũ thì không phạt vì phiếu đã chờ xử lý vài hôm. */
+    void requireBookableIfMoved(Ticket ticket, RequirementRevisionStatus current, MissionInput input, Instant now) {
+        if (input.requestedStartAt() == null) return;
+        Instant saved =
+                find(ticket, current).map(revision -> revision.requestedStartAt).orElse(null);
+        boolean sameDay = saved != null
+                && saved.atZone(MissionSlot.ZONE)
+                        .toLocalDate()
+                        .equals(input.requestedStartAt()
+                                .atZone(MissionSlot.ZONE)
+                                .toLocalDate());
+        if (sameDay) return;
+        if (input.requestedEndAt() == null) {
+            MissionSlot.requireNotPast(
+                    input.requestedStartAt().atZone(MissionSlot.ZONE).toLocalDate(), now);
+        } else MissionSlot.requireUpcoming(input.requestedEndAt(), now);
+    }
+
     void validateMissionSubmission(Ticket ticket, MissionInput input) {
         if (input.fieldId() == null
                 || input.missionTypeId() == null
                 || blank(input.objective())
-                || input.requestedStartAt() == null) {
-            throw invalid("Field, mission type, objective and preferred date are required");
+                || input.requestedStartAt() == null
+                || input.requestedEndAt() == null) {
+            throw invalid("Field, mission type, objective, preferred date and time slot are required");
         }
+        MissionSlot.requireSlot(input.requestedStartAt(), input.requestedEndAt());
         validateMissionReferences(ticket, input);
         JsonNode schema =
                 data.missionSchema(input.missionTypeId()).orElseThrow(() -> invalid("Select an active mission type"));
@@ -278,6 +304,14 @@ class TicketRequirements {
                     || value.isNull()
                     || value.isTextual() && value.asString().isBlank()) {
                 throw invalid("Required mission parameter is missing: " + name);
+            }
+        }
+        for (RequiredField amount : AMOUNTS) {
+            JsonNode value = parameters.path(amount.key());
+            if (!value.isMissingNode()
+                    && !value.isNull()
+                    && (!value.isNumber() || value.decimalValue().signum() <= 0)) {
+                throw invalid("The amount must be a number greater than 0: " + amount.key());
             }
         }
         parameters

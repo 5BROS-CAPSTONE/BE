@@ -3,6 +3,7 @@ package com.fivebros.backend.planning;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -10,6 +11,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.fivebros.backend.audit.AuditCodes;
+import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.notification.InternalNotificationService;
 
 /** DC.1 for changes to a field, drone, or shared UAV Profile. */
@@ -28,7 +31,7 @@ public class FleetPlanImpact {
             JOIN drones d ON d.id = p.drone_id
             LEFT JOIN user_roles current_manager ON current_manager.user_id = t.current_assignee_id
                 AND current_manager.role = 'MANAGER'
-            WHERE (r.status = 'PLANNED' OR (:byField AND r.status IN ('ASSESSED', 'APPROVED')))
+            WHERE r.status = 'PLANNED'
               AND CASE WHEN :byField THEN EXISTS (
                     SELECT 1 FROM ticket_requirement_revisions rev
                     WHERE rev.ticket_id = p.ticket_id AND rev.revision_no = p.requirement_revision_no
@@ -42,9 +45,12 @@ public class FleetPlanImpact {
 
     private final InternalNotificationService notifications;
 
-    public FleetPlanImpact(JdbcClient jdbc, InternalNotificationService notifications) {
+    private final AuditService audit;
+
+    public FleetPlanImpact(JdbcClient jdbc, InternalNotificationService notifications, AuditService audit) {
         this.jdbc = jdbc;
         this.notifications = notifications;
+        this.audit = audit;
     }
 
     public record PlannedFlight(
@@ -95,6 +101,78 @@ public class FleetPlanImpact {
                 """).param("field", field).query(Boolean.class).single();
     }
 
+    /**
+     * Hủy các lượt chưa bay của một phiếu và trả lại drone, pin, Operator đã giữ. Lượt đã kết thúc giữ nguyên.
+     *
+     * @return false khi còn lượt đang bay; lúc đó không có gì bị thay đổi
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public boolean cancelTicketFlights(UUID ticket, String reason, UUID actor, Instant now) {
+        record Flight(UUID id, String status) {}
+        List<Flight> flights = jdbc.sql(
+                        "SELECT id, status FROM flight_records WHERE ticket_id = :ticket ORDER BY id FOR UPDATE")
+                .param("ticket", ticket)
+                .query((rs, row) -> new Flight(rs.getObject("id", UUID.class), rs.getString("status")))
+                .list();
+        if (flights.stream().anyMatch(flight -> "IN_FLIGHT".equals(flight.status()))) return false;
+        for (Flight flight : flights) {
+            if ("PLANNED".equals(flight.status()))
+                cancelFlight(ticket, flight.id(), flight.status(), reason, actor, now);
+        }
+        return true;
+    }
+
+    private void cancelFlight(UUID ticket, UUID flight, String status, String reason, UUID actor, Instant now) {
+        for (String table : List.of("drone_reservations", "battery_reservations", "operator_reservations")) {
+            jdbc.sql("""
+                    UPDATE %s SET released_at = :now, release_reason_code = 'TICKET_CANCELLED'
+                    WHERE record_id = :record AND released_at IS NULL
+                    """.formatted(table))
+                    .param("now", Timestamp.from(now))
+                    .param("record", flight)
+                    .update();
+        }
+        jdbc.sql("""
+                UPDATE flight_assessments
+                SET state = 'STALE', stale_at = :now, stale_reason_code = 'TICKET_CANCELLED', staled_by = :actor
+                WHERE record_id = :record AND state NOT IN ('STALE', 'SUPERSEDED', 'EXPIRED') AND stale_at IS NULL
+                """)
+                .param("now", Timestamp.from(now))
+                .param("actor", actor)
+                .param("record", flight)
+                .update();
+        jdbc.sql("""
+                UPDATE flight_approvals
+                SET revoked_at = :now, revoked_by = :actor, revocation_reason = 'TICKET_CANCELLED'
+                WHERE record_id = :record AND revoked_at IS NULL
+                """)
+                .param("now", Timestamp.from(now))
+                .param("actor", actor)
+                .param("record", flight)
+                .update();
+        jdbc.sql("UPDATE flight_records SET status = 'CANCELLED' WHERE id = :record")
+                .param("record", flight)
+                .update();
+        jdbc.sql("""
+                SELECT operator_id FROM flight_plan_versions
+                WHERE record_id = :record ORDER BY plan_version DESC LIMIT 1
+                """)
+                .param("record", flight)
+                .query(UUID.class)
+                .optional()
+                .ifPresent(operator -> notifications.create(
+                        operator, "FLIGHT_CANCELLED", ticket, flight, null, "Lượt bay đã hủy theo phiếu.", now));
+        audit.recordForTicket(
+                ticket,
+                actor,
+                AuditCodes.Entity.FLIGHT_RECORD,
+                flight,
+                AuditCodes.Action.CANCEL,
+                Map.of("status", status),
+                Map.of("status", "CANCELLED"),
+                reason);
+    }
+
     private void invalidatePlans(
             List<PlannedFlight> plans, boolean field, boolean release, String reason, UUID actor, Instant now) {
         for (PlannedFlight plan : plans) {
@@ -142,10 +220,6 @@ public class FleetPlanImpact {
                 .param("record", plan.recordId())
                 .param("version", plan.planVersion())
                 .update();
-        jdbc.sql("""
-                UPDATE flight_records SET status = 'PLANNED'
-                WHERE id = :record AND status IN ('ASSESSED', 'APPROVED')
-                """).param("record", plan.recordId()).update();
     }
 
     private List<PlannedFlight> plans(UUID target, boolean byProfile, boolean byField, boolean lock) {

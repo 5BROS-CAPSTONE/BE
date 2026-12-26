@@ -1,9 +1,11 @@
 package com.fivebros.backend.ticket;
 
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Size;
 
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.web.PageableDefault;
@@ -17,12 +19,14 @@ import com.fivebros.backend.ticket.dto.TicketDtos.*;
 
 @RestController
 @RequestMapping("/api/v1/tickets")
-@PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER')")
+@PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER', 'EXPERT')")
 public class TicketController {
     private final TicketService tickets;
+    private final TicketCancellations cancellations;
 
-    public TicketController(TicketService tickets) {
+    TicketController(TicketService tickets, TicketCancellations cancellations) {
         this.tickets = tickets;
+        this.cancellations = cancellations;
     }
 
     @PostMapping
@@ -35,9 +39,20 @@ public class TicketController {
     @GetMapping
     public PageResponse<Summary> list(
             JwtAuthenticationToken actor,
+            @RequestParam(required = false) Kind kind,
+            @RequestParam(required = false) Set<TicketStatus> status,
+            @RequestParam(defaultValue = "false") boolean assignedToMe,
+            @RequestParam(required = false) @Size(max = 200) String search,
             @PageableDefault(sort = "createdAt", direction = org.springframework.data.domain.Sort.Direction.DESC)
                     Pageable page) {
-        return PageResponse.from(tickets.list(actorId(actor), isCustomer(actor), page));
+        return PageResponse.from(tickets.list(
+                actorId(actor), isCustomer(actor), new TicketFilter(kind, status, assignedToMe, search), page));
+    }
+
+    @GetMapping("/assignees")
+    @PreAuthorize("hasRole('MANAGER')")
+    public List<Assignee> assignees(JwtAuthenticationToken actor) {
+        return tickets.assignees(actorId(actor));
     }
 
     @GetMapping("/{id}")
@@ -78,6 +93,30 @@ public class TicketController {
     public Comment comment(
             @PathVariable UUID id, @Valid @RequestBody CommentInput request, JwtAuthenticationToken actor) {
         return tickets.addComment(id, actorId(actor), isCustomer(actor), request);
+    }
+
+    @GetMapping("/{id}/cancellation-requests")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER')")
+    public List<Cancellation> cancellations(@PathVariable UUID id, JwtAuthenticationToken actor) {
+        return cancellations.list(id, actorId(actor));
+    }
+
+    @PostMapping("/{id}/cancellation-requests")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('CUSTOMER')")
+    public Summary requestCancellation(
+            @PathVariable UUID id, @Valid @RequestBody CancellationInput request, JwtAuthenticationToken actor) {
+        return cancellations.request(id, actorId(actor), request);
+    }
+
+    @PostMapping("/{id}/cancellation-requests/{requestId}/decision")
+    @PreAuthorize("hasRole('MANAGER')")
+    public Summary decideCancellation(
+            @PathVariable UUID id,
+            @PathVariable UUID requestId,
+            @Valid @RequestBody CancellationDecisionInput request,
+            JwtAuthenticationToken actor) {
+        return cancellations.decide(id, requestId, actorId(actor), request);
     }
 
     static UUID actorId(JwtAuthenticationToken actor) {

@@ -45,6 +45,7 @@ public class BatterySohService {
     private final DroneRepository drones;
     private final FleetPlanImpact impact;
     private final AuditService audit;
+    private final BatterySohFiles files;
     private final Clock clock;
 
     BatterySohService(
@@ -53,12 +54,14 @@ public class BatterySohService {
             DroneRepository drones,
             FleetPlanImpact impact,
             AuditService audit,
+            BatterySohFiles files,
             Clock clock) {
         this.batteries = batteries;
         this.records = records;
         this.drones = drones;
         this.impact = impact;
         this.audit = audit;
+        this.files = files;
         this.clock = clock;
     }
 
@@ -137,7 +140,8 @@ public class BatterySohService {
         }
         if (!errors.isEmpty()) return new SohImportResult(null, file.rows().size(), 0, errors);
 
-        UUID batch = records.saveImportBatch(file.reference(), actor, now, measurements.size());
+        UUID batch = UUID.randomUUID();
+        records.saveImportBatch(batch, files.keep(batch, file), actor, now, measurements.size());
         var before = new HashMap<UUID, Optional<SohReading>>();
         for (ImportedReading row : measurements) {
             before.computeIfAbsent(row.battery(), id -> records.latestSoh(id, now));
@@ -165,6 +169,10 @@ public class BatterySohService {
         SohImportResult result = new SohImportResult(batch, measurements.size(), measurements.size(), List.of());
         audit.record(actor, Entity.BATTERY_IMPORT, batch, Action.IMPORT_SOH, null, result, null);
         return result;
+    }
+
+    BatterySohFiles.Download importedFile(UUID batch) {
+        return records.importFile(batch).map(files::open).orElseThrow(BatterySohFiles::missing);
     }
 
     private Map<UUID, LockedBattery> lockForReadings(Collection<UUID> ids) {

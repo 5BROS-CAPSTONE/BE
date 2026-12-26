@@ -23,6 +23,7 @@ public final class AuditCodes {
         public static final String BATTERY_IMPORT = "BATTERY_IMPORT";
         public static final String FLIGHT_RECORD = "FLIGHT_RECORD";
         public static final String TICKET = "TICKET";
+        public static final String NOTIFICATION = "NOTIFICATION";
         public static final String MISSION_TYPE = "MISSION_TYPE";
         public static final String OPERATING_CONFIG = "OPERATING_CONFIG";
         public static final String SYSTEM_SETTING = "SYSTEM_SETTING";
@@ -69,6 +70,11 @@ public final class AuditCodes {
         /** Các bước xử lý phiếu dùng thẳng tên TicketDtos.Action (SUBMIT, ACCEPT, RESOLVE…). */
         public static final String COMMENT = "COMMENT";
 
+        public static final String CANCEL = "CANCEL";
+        public static final String REQUEST_CANCELLATION = "REQUEST_CANCELLATION";
+        public static final String APPROVE_CANCELLATION = "APPROVE_CANCELLATION";
+        public static final String REJECT_CANCELLATION = "REJECT_CANCELLATION";
+        public static final String MARK_READ = "MARK_READ";
         public static final String UPLOAD_DOCUMENT = "UPLOAD_DOCUMENT";
         public static final String REMOVE_DOCUMENT = "REMOVE_DOCUMENT";
         public static final String DRONE_STATUS_CHANGE = "DRONE_STATUS_CHANGE";

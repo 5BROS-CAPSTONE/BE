@@ -60,6 +60,9 @@ Production chỉ cần domain FE Production: FE Staging trỏ vào backend Stagi
 | `BOOTSTRAP_ADMIN_NAME` | `5BROS Administrator` | |
 | `CORS_ALLOWED_ORIGINS` | `https://app.smartdronehub.workers.dev,http://localhost:5173` | Ngăn bằng dấu phẩy. Chấp nhận `*` |
 | `DB_POOL_SIZE` | `5` | Supabase bản free giới hạn số kết nối |
+| `SUPABASE_STORAGE_URL` | `https://<project-ref>.supabase.co` | Nơi lưu file đính kèm và file import SoH. Đặt đủ cả 3 biến `SUPABASE_STORAGE_*`, thiếu một thì app không khởi động |
+| `SUPABASE_STORAGE_KEY` | secret key của project | Settings → API Keys. Toàn quyền trên project, **không** đưa cho FE, không commit |
+| `SUPABASE_STORAGE_BUCKET` | tên bucket | Storage → New bucket, **tắt** Public bucket. Nếu giới hạn loại file thì cho phép PDF, JPG, PNG, CSV, XLSX. Staging và Production dùng bucket của project riêng |
 | `API_DOCS_ENABLED` | `true` | Phải bật vì healthcheck gọi `/v3/api-docs` |
 
 Không đặt `SERVER_PORT`. Railway tự tiêm `PORT` và `application.yml` đã ưu tiên biến đó.
