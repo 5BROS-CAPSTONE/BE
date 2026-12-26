@@ -28,6 +28,7 @@ import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.error.ApiException;
 import com.fivebros.backend.planning.FleetPlanImpact;
+import com.fivebros.backend.security.Role;
 import com.fivebros.backend.ticket.dto.TicketDtos.*;
 
 @Service
@@ -135,7 +136,7 @@ class TicketService {
     public Page<Summary> list(UUID actor, boolean customer, TicketFilter filter, Pageable page) {
         Set<UUID> handedTo = !customer && access.isExpert(actor) ? tickets.findTicketsHandedTo(actor) : null;
         Page<Ticket> found = tickets.findAll(filter.forActor(actor, customer, handedTo), page);
-        Map<UUID, Labels> labels = data.labels(found.map(ticket -> ticket.id).getContent());
+        Map<UUID, Labels> labels = data.labels(found.map(ticket -> ticket.id).getContent(), customer);
         return found.map(ticket -> summaryFor(ticket, labels.get(ticket.id), actor));
     }
 
@@ -147,12 +148,14 @@ class TicketService {
     @Transactional(readOnly = true)
     public Detail detail(UUID id, UUID actor, boolean customer) {
         Ticket ticket = visible(id, actor);
+        Summary summary = describe(ticket, actor);
         return new Detail(
-                describe(ticket, actor),
+                summary,
                 data.field(id).orElse(null),
                 revisions.findByTicketIdOrderByRevisionNo(id).stream()
                         .map(revision -> requirements.view(revision, isMission(ticket)))
-                        .toList());
+                        .toList(),
+                data.currentField(summary.labels().fieldId()).orElse(null));
     }
 
     @Transactional(readOnly = true)
@@ -698,7 +701,11 @@ class TicketService {
 
     /** Phiếu kèm tên để trả ra API; gọi sau khi đã flush. */
     Summary describe(Ticket ticket, UUID viewer) {
-        return summaryFor(ticket, data.labels(List.of(ticket.id)).get(ticket.id), viewer);
+        return summaryFor(
+                ticket,
+                data.labels(List.of(ticket.id), viewer.equals(ticket.customerId))
+                        .get(ticket.id),
+                viewer);
     }
 
     /** Giao phiếu giữa nhân viên là việc nội bộ: khách chỉ thấy Manager phụ trách, không thấy ai đang giữ phiếu. */
@@ -714,7 +721,17 @@ class TicketService {
                 labels.fieldId(),
                 labels.fieldName(),
                 labels.requestedStartAt(),
-                labels.requestedEndAt());
+                labels.requestedEndAt(),
+                labels.updatedAt(),
+                Role.MANAGER,
+                labels.missionTypeId(),
+                labels.missionTypeCode(),
+                labels.missionTypeName(),
+                labels.fieldAction(),
+                labels.fieldAreaM2(),
+                labels.customerTask(),
+                labels.customerTaskReason(),
+                labels.cancellationReason());
         return summary(ticket, shown, ticket.assignedManagerId);
     }
 

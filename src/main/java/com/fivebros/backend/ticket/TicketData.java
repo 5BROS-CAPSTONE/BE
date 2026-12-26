@@ -1,6 +1,8 @@
 package com.fivebros.backend.ticket;
 
 import java.math.BigDecimal;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.Collection;
@@ -22,12 +24,14 @@ import com.fivebros.backend.ticket.dto.TicketDtos.Attachment;
 import com.fivebros.backend.ticket.dto.TicketDtos.Cancellation;
 import com.fivebros.backend.ticket.dto.TicketDtos.CancellationStatus;
 import com.fivebros.backend.ticket.dto.TicketDtos.Comment;
+import com.fivebros.backend.ticket.dto.TicketDtos.CustomerTask;
 import com.fivebros.backend.ticket.dto.TicketDtos.Event;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldAction;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldInput;
 import com.fivebros.backend.ticket.dto.TicketDtos.FieldView;
 import com.fivebros.backend.ticket.dto.TicketDtos.Kind;
 import com.fivebros.backend.ticket.dto.TicketDtos.Labels;
+import com.fivebros.backend.ticket.dto.TicketDtos.TicketField;
 
 @Repository
 class TicketData {
@@ -91,48 +95,124 @@ class TicketData {
     }
 
     /** Lấy một lần cho cả trang, để danh sách không phải hỏi database theo từng phiếu. */
-    Map<UUID, Labels> labels(Collection<UUID> ids) {
+    Map<UUID, Labels> labels(Collection<UUID> ids, boolean customer) {
         if (ids.isEmpty()) return Map.of();
         Map<UUID, Labels> labels = new HashMap<>();
         db.query(
                 """
-                SELECT t.id, COALESCE(c.display_name, cu.full_name), m.full_name,
+                SELECT t.id, COALESCE(c.display_name, cu.full_name) AS customer_name, m.full_name AS manager_name,
                        CASE WHEN t.current_assignee_id = t.customer_id THEN COALESCE(c.display_name, cu.full_name)
-                            ELSE a.full_name END,
-                       COALESCE(req.field_id, fr.target_field_id, fr.created_field_id),
-                       COALESCE(f.name, fr.proposed_name), req.requested_start_at, req.requested_end_at
+                            ELSE a.full_name END AS assignee_name,
+                       COALESCE(req.field_id, fr.target_field_id, fr.created_field_id) AS field_id,
+                       COALESCE(f.name, fr.proposed_name) AS field_name, req.requested_start_at, req.requested_end_at,
+                       t.updated_at, seen.occurred_at AS seen_at, ar.role AS assignee_role,
+                       req.mission_type_id, mt.code AS mission_type_code, mt.name AS mission_type_name,
+                       fr.action AS field_action,
+                       COALESCE(f.computed_area_m2, f.declared_area_m2, fr.proposed_area_m2) AS field_area,
+                       CASE WHEN t.status <> 'NEEDS_INFO' THEN NULL
+                            WHEN pending.ticket_id IS NOT NULL THEN 'CHANGE' ELSE 'INFORMATION' END AS customer_task,
+                       CASE WHEN t.status <> 'NEEDS_INFO' THEN NULL
+                            WHEN pending.ticket_id IS NOT NULL THEN pending.change_reason
+                            ELSE asked.content END AS customer_task_reason,
+                       cancel.reason AS cancellation_reason
                 FROM public.tickets t
                 LEFT JOIN public.customer_profiles c ON c.user_id = t.customer_id
                 LEFT JOIN public.user_accounts cu ON cu.id = t.customer_id
                 LEFT JOIN public.user_accounts m ON m.id = t.assigned_manager_id
                 LEFT JOIN public.user_accounts a ON a.id = t.current_assignee_id
+                LEFT JOIN LATERAL (
+                    SELECT r.role FROM public.user_roles r WHERE r.user_id = t.current_assignee_id
+                    ORDER BY r.role LIMIT 1
+                ) ar ON true
                 LEFT JOIN public.field_requests fr ON fr.ticket_id = t.id
                 LEFT JOIN LATERAL (
-                    SELECT r.field_id, r.requested_start_at, r.requested_end_at
+                    SELECT r.field_id, r.requested_start_at, r.requested_end_at, r.mission_type_id
                     FROM public.ticket_requirement_revisions r
                     WHERE r.ticket_id = t.id AND r.revision_status IN ('APPLIED', 'DRAFT')
                     ORDER BY r.revision_status = 'APPLIED' DESC, r.revision_no DESC LIMIT 1
                 ) req ON true
+                LEFT JOIN LATERAL (
+                    SELECT r.ticket_id, r.change_reason FROM public.ticket_requirement_revisions r
+                    WHERE r.ticket_id = t.id AND r.revision_status = 'WAITING_CUSTOMER'
+                    ORDER BY r.revision_no DESC LIMIT 1
+                ) pending ON true
+                LEFT JOIN LATERAL (
+                    SELECT e.payload->>'content' AS content FROM public.ticket_events e
+                    WHERE e.ticket_id = t.id AND e.event_type = 'REQUEST_INFORMATION'
+                    ORDER BY e.occurred_at DESC LIMIT 1
+                ) asked ON true
+                LEFT JOIN LATERAL (
+                    SELECT max(e.occurred_at) AS occurred_at FROM public.ticket_events e
+                    WHERE e.ticket_id = t.id AND e.customer_visible AND e.event_type <> 'ASSIGN'
+                ) seen ON true
+                LEFT JOIN LATERAL (
+                    SELECT r.reason FROM public.ticket_cancellation_requests r
+                    WHERE r.ticket_id = t.id AND r.decision IS NULL LIMIT 1
+                ) cancel ON true
+                LEFT JOIN public.mission_types mt ON mt.id = req.mission_type_id
                 LEFT JOIN public.fields f
                     ON f.id = COALESCE(req.field_id, fr.target_field_id, fr.created_field_id)
                 WHERE t.id = ANY (?)
                 """,
                 statement -> statement.setArray(1, statement.getConnection().createArrayOf("uuid", ids.toArray())),
                 rs -> {
-                    Timestamp start = rs.getTimestamp(7);
-                    Timestamp end = rs.getTimestamp(8);
+                    String role = rs.getString("assignee_role");
+                    String action = rs.getString("field_action");
+                    String task = rs.getString("customer_task");
+                    Instant updatedAt = instant(rs, "updated_at");
+                    Instant seenAt = instant(rs, "seen_at");
                     labels.put(
-                            rs.getObject(1, UUID.class),
+                            rs.getObject("id", UUID.class),
                             new Labels(
-                                    rs.getString(2),
-                                    rs.getString(3),
-                                    rs.getString(4),
-                                    rs.getObject(5, UUID.class),
-                                    rs.getString(6),
-                                    start == null ? null : start.toInstant(),
-                                    end == null ? null : end.toInstant()));
+                                    rs.getString("customer_name"),
+                                    rs.getString("manager_name"),
+                                    rs.getString("assignee_name"),
+                                    rs.getObject("field_id", UUID.class),
+                                    rs.getString("field_name"),
+                                    instant(rs, "requested_start_at"),
+                                    instant(rs, "requested_end_at"),
+                                    customer && seenAt != null ? seenAt : updatedAt,
+                                    role == null ? null : Role.valueOf(role),
+                                    rs.getObject("mission_type_id", UUID.class),
+                                    rs.getString("mission_type_code"),
+                                    rs.getString("mission_type_name"),
+                                    action == null ? null : FieldAction.valueOf(action),
+                                    rs.getBigDecimal("field_area"),
+                                    task == null ? null : CustomerTask.valueOf(task),
+                                    rs.getString("customer_task_reason"),
+                                    rs.getString("cancellation_reason")));
                 });
         return labels;
+    }
+
+    private static Instant instant(ResultSet rs, String column) throws SQLException {
+        Timestamp value = rs.getTimestamp(column);
+        return value == null ? null : value.toInstant();
+    }
+
+    Optional<TicketField> currentField(UUID field) {
+        if (field == null) return Optional.empty();
+        return db
+                .query(
+                        """
+                SELECT id, name, address_text, boundary_geojson, COALESCE(computed_area_m2, declared_area_m2),
+                       deactivated_at IS NULL, version
+                FROM public.fields WHERE id = ?
+                """,
+                        (rs, row) -> {
+                            String boundary = rs.getString(4);
+                            return new TicketField(
+                                    rs.getObject(1, UUID.class),
+                                    rs.getString(2),
+                                    rs.getString(3),
+                                    boundary == null ? null : json.readTree(boundary),
+                                    rs.getBigDecimal(5),
+                                    rs.getBoolean(6),
+                                    rs.getLong(7));
+                        },
+                        field)
+                .stream()
+                .findFirst();
     }
 
     /** Số chạy riêng cho từng loại phiếu; database cấp nên hai người tạo cùng lúc không trùng mã. */

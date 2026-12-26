@@ -589,6 +589,90 @@ class TicketCancellationIntegrationTest extends ApiIntegrationTest {
                         ApiException.class, error -> assertThat(error.code()).isEqualTo("VERSION_CONFLICT"));
     }
 
+    /** Màn hình đọc thẳng các trường này, không phải tự suy ra từ lịch sử. */
+    @Test
+    void ticketTellsEachScreenWhatItIsWaitingFor() throws Exception {
+        UserAccount expert = user("expert", Role.EXPERT);
+        JsonNode accepted = accepted();
+        assertThat(accepted.get("missionTypeCode").asString()).isEqualTo("S8_CANCEL");
+        assertThat(accepted.get("missionTypeName").asString()).isEqualTo("Spray");
+        assertThat(accepted.get("fieldAreaM2").asInt()).isEqualTo(100);
+        assertThat(accepted.get("currentAssigneeRole").asString()).isEqualTo("MANAGER");
+        assertThat(accepted.get("customerTask").isNull()).isTrue();
+
+        JsonNode asked =
+                act(managerToken, accepted, "REQUEST_INFORMATION", Map.of("content", "Which gate should we use?"));
+        assertThat(asked.get("customerTask").asString()).isEqualTo("INFORMATION");
+        assertThat(asked.get("customerTaskReason").asString()).isEqualTo("Which gate should we use?");
+        assertThat(asked.get("currentAssigneeRole").asString()).isEqualTo("CUSTOMER");
+        JsonNode answered = act(customerToken, asked, "PROVIDE_INFORMATION", Map.of("content", "The north gate"));
+        assertThat(answered.get("customerTask").isNull()).isTrue();
+
+        Map<String, Object> mission = Map.of(
+                "fieldId",
+                fieldId,
+                "missionTypeId",
+                missionType,
+                "objective",
+                "Spray the north half",
+                "requestedStartAt",
+                "2099-01-02T06:00:00+07:00",
+                "requestedEndAt",
+                "2099-01-02T11:00:00+07:00");
+        JsonNode proposed =
+                act(managerToken, answered, "PROPOSE_CHANGE", Map.of("reason", "Rain forecast", "mission", mission));
+        assertThat(proposed.get("customerTask").asString()).isEqualTo("CHANGE");
+        assertThat(proposed.get("customerTaskReason").asString()).isEqualTo("Rain forecast");
+        JsonNode agreed = act(customerToken, proposed, "ACCEPT_CHANGE", Map.of("revisionNo", 2));
+
+        // Khách không biết phiếu đang ở Expert, kể cả qua vai trò hay giờ cập nhật.
+        JsonNode handed = act(managerToken, agreed, "ASSIGN", Map.of("recipientId", expert.getId()));
+        assertThat(handed.get("currentAssigneeRole").asString()).isEqualTo("EXPERT");
+        mvc.perform(get(path(handed)).header("Authorization", bearer(customerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticket.currentAssigneeRole").value("MANAGER"))
+                .andExpect(jsonPath("$.ticket.currentAssigneeName").value("manager"))
+                .andExpect(jsonPath("$.ticket.updatedAt")
+                        .value(agreed.get("updatedAt").asString()));
+
+        // Expert không đọc được danh sách cánh đồng nhưng cần thấy cánh đồng của phiếu.
+        mvc.perform(get(path(handed)).header("Authorization", bearer(login(expert))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.currentField.name").value("Field"))
+                .andExpect(jsonPath("$.currentField.areaM2").value(100))
+                .andExpect(jsonPath("$.currentField.active").value(true));
+
+        requestCancellation(customerToken, handed, REASON).andExpect(status().isCreated());
+        mvc.perform(get("/api/v1/tickets").header("Authorization", bearer(managerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].cancellationReason").value("The field is flooded"));
+    }
+
+    @Test
+    void staffMarksOnlyTheirOwnNotificationsAsRead() throws Exception {
+        UserAccount expert = user("expert", Role.EXPERT);
+        String expertToken = login(expert);
+        act(managerToken, accepted(), "ASSIGN", Map.of("recipientId", expert.getId()));
+        UUID notification = db.queryForObject(
+                "SELECT id FROM public.internal_notifications WHERE recipient_id = ?", UUID.class, expert.getId());
+        String path = "/api/v1/internal-notifications/" + notification + "/read";
+
+        mvc.perform(post(path)).andExpect(status().isUnauthorized());
+        mvc.perform(post(path).header("Authorization", bearer(customerToken))).andExpect(status().isForbidden());
+        mvc.perform(post(path).header("Authorization", bearer(managerToken)))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("NOTIFICATION_NOT_FOUND"));
+        mvc.perform(post(path).header("Authorization", bearer(expertToken))).andExpect(status().isNoContent());
+        mvc.perform(get("/api/v1/internal-notifications").header("Authorization", bearer(expertToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].readAt").isNotEmpty());
+        assertThat(db.queryForObject(
+                        "SELECT actor_role FROM public.audit_events WHERE entity_type = 'NOTIFICATION'"
+                                + " AND action_code = 'MARK_READ'",
+                        String.class))
+                .isEqualTo("EXPERT");
+    }
+
     private static Command submit(long version, UUID requestId) {
         return new Command(version, Action.SUBMIT, null, null, null, null, null, null, null, requestId, null, null);
     }

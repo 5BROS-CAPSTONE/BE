@@ -177,7 +177,9 @@ public final class TicketDtos {
 
     /**
      * Tên để hiện trên màn hình, cùng cấp với các trường khác của phiếu. Cánh đồng và ngày lấy từ yêu cầu đang có hiệu
-     * lực, chưa có thì lấy bản nháp; phiếu thêm cánh đồng mới thì fieldName là tên khách đề nghị.
+     * lực, chưa có thì lấy bản nháp; phiếu thêm cánh đồng mới thì fieldName là tên khách đề nghị. customerTaskReason là
+     * nội dung nhân viên yêu cầu; cancellationReason chỉ có khi khách đang chờ quyết định hủy. Khách nhận updatedAt của
+     * lần cập nhật khách được thấy, không tính việc giao phiếu nội bộ.
      */
     public record Labels(
             String customerName,
@@ -186,7 +188,27 @@ public final class TicketDtos {
             UUID fieldId,
             String fieldName,
             Instant requestedStartAt,
-            Instant requestedEndAt) {}
+            Instant requestedEndAt,
+            Instant updatedAt,
+            Role currentAssigneeRole,
+            UUID missionTypeId,
+            String missionTypeCode,
+            String missionTypeName,
+            FieldAction fieldAction,
+            BigDecimal fieldAreaM2,
+            CustomerTask customerTask,
+            String customerTaskReason,
+            String cancellationReason) {}
+
+    /** Việc phiếu đang chờ khách: bổ sung thông tin, hoặc trả lời đề xuất thay đổi. */
+    public enum CustomerTask {
+        INFORMATION,
+        CHANGE
+    }
+
+    /** Cánh đồng của phiếu theo hồ sơ hiện tại, để người xem phiếu không cần quyền đọc danh sách cánh đồng. */
+    public record TicketField(
+            UUID id, String name, String address, JsonNode boundary, BigDecimal areaM2, boolean active, long version) {}
 
     /** Manager hoặc Expert chọn được khi giao phiếu; cố ý không kèm email. */
     public record Assignee(UUID id, String name, Role role) {}
@@ -206,7 +228,7 @@ public final class TicketDtos {
             String reason,
             JsonNode details) {}
 
-    public record Detail(Summary ticket, FieldView field, List<Revision> revisions) {}
+    public record Detail(Summary ticket, FieldView field, List<Revision> revisions, TicketField currentField) {}
 
     /** Bỏ trống internal là công khai. Khách luôn gửi công khai, Expert luôn gửi nội bộ. */
     public record CommentInput(@NotBlank @Size(max = 8000) String content, Boolean internal) {}
