@@ -250,7 +250,11 @@ class TicketRequirements {
                         .equals(input.requestedStartAt()
                                 .atZone(MissionSlot.ZONE)
                                 .toLocalDate());
-        if (!sameDay) MissionSlot.requireBookable(input.requestedStartAt(), now);
+        if (sameDay) return;
+        if (input.requestedEndAt() == null) {
+            MissionSlot.requireNotPast(
+                    input.requestedStartAt().atZone(MissionSlot.ZONE).toLocalDate(), now);
+        } else MissionSlot.requireUpcoming(input.requestedEndAt(), now);
     }
 
     void validateMissionSubmission(Ticket ticket, MissionInput input) {

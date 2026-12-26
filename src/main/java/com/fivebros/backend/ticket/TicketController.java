@@ -19,7 +19,7 @@ import com.fivebros.backend.ticket.dto.TicketDtos.*;
 
 @RestController
 @RequestMapping("/api/v1/tickets")
-@PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER')")
+@PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER', 'EXPERT')")
 public class TicketController {
     private final TicketService tickets;
     private final TicketCancellations cancellations;
@@ -49,10 +49,10 @@ public class TicketController {
                 actorId(actor), isCustomer(actor), new TicketFilter(kind, status, assignedToMe, search), page));
     }
 
-    @GetMapping("/assignable-managers")
+    @GetMapping("/assignees")
     @PreAuthorize("hasRole('MANAGER')")
-    public List<AssignableManager> assignableManagers(JwtAuthenticationToken actor) {
-        return tickets.assignableManagers(actorId(actor));
+    public List<Assignee> assignees(JwtAuthenticationToken actor) {
+        return tickets.assignees(actorId(actor));
     }
 
     @GetMapping("/{id}")
@@ -96,6 +96,7 @@ public class TicketController {
     }
 
     @GetMapping("/{id}/cancellation-requests")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER')")
     public List<Cancellation> cancellations(@PathVariable UUID id, JwtAuthenticationToken actor) {
         return cancellations.list(id, actorId(actor));
     }

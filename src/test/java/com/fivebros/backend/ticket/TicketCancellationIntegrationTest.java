@@ -259,20 +259,291 @@ class TicketCancellationIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
-    void managersPickAnotherActiveManagerWithoutSeeingAccountDetails() throws Exception {
+    void managersPickAnotherActiveManagerOrExpertWithoutSeeingAccountDetails() throws Exception {
         UserAccount colleague = user("colleague", Role.MANAGER);
+        UserAccount expert = user("expert", Role.EXPERT);
         UserAccount locked = user("locked", Role.MANAGER);
         db.update("UPDATE public.user_accounts SET status = 'DISABLED' WHERE id = ?", locked.getId());
-        String path = "/api/v1/tickets/assignable-managers";
+        String path = "/api/v1/tickets/assignees";
         mvc.perform(get(path)).andExpect(status().isUnauthorized());
         mvc.perform(get(path).header("Authorization", bearer(customerToken))).andExpect(status().isForbidden());
         mvc.perform(get(path).header("Authorization", bearer(login(operator)))).andExpect(status().isForbidden());
-        JsonNode managers = parse(mvc.perform(get(path).header("Authorization", bearer(managerToken)))
+        JsonNode people = parse(mvc.perform(get(path).header("Authorization", bearer(managerToken)))
                 .andExpect(status().isOk()));
-        assertThat(managers).hasSize(1);
-        assertThat(managers.get(0).propertyNames()).containsExactlyInAnyOrder("id", "name");
-        assertThat(managers.get(0).get("id").asString())
+        assertThat(people).hasSize(2);
+        assertThat(people.get(0).propertyNames()).containsExactlyInAnyOrder("id", "name", "role");
+        assertThat(people.get(0).get("id").asString())
                 .isEqualTo(colleague.getId().toString());
+        assertThat(people.get(1).get("id").asString()).isEqualTo(expert.getId().toString());
+        assertThat(people.get(1).get("role").asString()).isEqualTo("EXPERT");
+
+        JsonNode accepted = accepted();
+        for (UserAccount wrong : List.of(locked, operator, manager)) {
+            action(managerToken, accepted, "ASSIGN", Map.of("recipientId", wrong.getId()))
+                    .andExpect(status().isBadRequest());
+        }
+        action(managerToken, accepted, "ASSIGN", Map.of()).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void expertSeesOnlyHandedTicketsAndReturnsThemWithAnInternalOpinion() throws Exception {
+        UserAccount expert = user("expert", Role.EXPERT);
+        String expertToken = login(expert);
+        JsonNode accepted = accepted();
+        mvc.perform(get(path(accepted)).header("Authorization", bearer(expertToken)))
+                .andExpect(status().isNotFound());
+        action(expertToken, accepted, "RETURN_TO_MANAGER", Map.of("content", "Fine"))
+                .andExpect(status().isNotFound());
+        assertThat(count(expertToken, "")).isZero();
+
+        JsonNode handed = act(managerToken, accepted, "ASSIGN", Map.of("recipientId", expert.getId()));
+        assertThat(handed.get("assignedManagerId").asString())
+                .isEqualTo(manager.getId().toString());
+        assertThat(notified(expert.getId())).containsExactly("ASSIGN");
+        mvc.perform(get("/api/v1/internal-notifications").header("Authorization", bearer(expertToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1));
+        assertThat(count(expertToken, "")).isEqualTo(1);
+        mvc.perform(get(path(handed)).header("Authorization", bearer(expertToken)))
+                .andExpect(status().isOk());
+
+        // Expert không quyết định thay Manager.
+        for (String decision : List.of("ACCEPT", "RESOLVE", "CANCEL", "ASSIGN", "RECALL", "SUBMIT")) {
+            action(expertToken, handed, decision, REASON).andExpect(status().isForbidden());
+        }
+        mvc.perform(get(path(handed) + "/cancellation-requests").header("Authorization", bearer(expertToken)))
+                .andExpect(status().isForbidden());
+        action(managerToken, handed, "RETURN_TO_MANAGER", Map.of("content", "Fine"))
+                .andExpect(status().isForbidden());
+        action(expertToken, handed, "RETURN_TO_MANAGER", Map.of("content", " ")).andExpect(status().isBadRequest());
+
+        // Khách xin hủy lúc phiếu ở Expert: Manager đã tiếp nhận quyết định, Expert vẫn trả phiếu được.
+        JsonNode waiting =
+                parse(requestCancellation(customerToken, handed, REASON).andExpect(status().isCreated()));
+        assertThat(notified(manager.getId())).contains("CANCELLATION_REQUESTED");
+        JsonNode returned = act(expertToken, waiting, "RETURN_TO_MANAGER", Map.of("content", "Wind is too strong"));
+        assertThat(returned.get("status").asString()).isEqualTo("IN_PROGRESS");
+        assertThat(returned.get("currentAssigneeId").asString())
+                .isEqualTo(manager.getId().toString());
+        assertThat(notified(manager.getId())).contains("RETURN_TO_MANAGER");
+        assertThat(count(expertToken, "")).isEqualTo(1);
+        assertThat(count(expertToken, "?assignedToMe=true")).isZero();
+        action(expertToken, returned, "RETURN_TO_MANAGER", Map.of("content", "Again"))
+                .andExpect(status().isForbidden());
+
+        send(post(path(returned) + "/comments"), expertToken, Map.of("content", "Check again tomorrow"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.internal").value(true));
+        send(post(path(returned) + "/comments"), managerToken, Map.of("content", "Staff only", "internal", true))
+                .andExpect(status().isCreated());
+        send(post(path(returned) + "/comments"), customerToken, Map.of("content", "Hello", "internal", true))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.internal").value(false));
+        assertThat(comments(managerToken, returned)).hasSize(4);
+        assertThat(comments(expertToken, returned)).hasSize(4);
+        assertThat(comments(customerToken, returned)).hasSize(1);
+        mvc.perform(get(path(returned) + "/history").header("Authorization", bearer(customerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.type in ['ASSIGN', 'RETURN_TO_MANAGER'])]")
+                        .isEmpty());
+    }
+
+    @Test
+    void acceptingManagerTakesTheTicketBackFromAnyoneInTheChain() throws Exception {
+        UserAccount second = user("second", Role.MANAGER);
+        UserAccount expert = user("expert", Role.EXPERT);
+        String secondToken = login(second);
+        JsonNode review = act(managerToken, submitted(), "START_REVIEW", Map.of());
+        action(managerToken, review, "RECALL", REASON).andExpect(status().isConflict());
+
+        JsonNode accepted = act(managerToken, review, "ACCEPT", Map.of());
+        action(managerToken, accepted, "RECALL", REASON).andExpect(status().isConflict());
+        JsonNode handed = act(managerToken, accepted, "ASSIGN", Map.of("recipientId", second.getId()));
+        handed = act(secondToken, handed, "ASSIGN", Map.of("recipientId", expert.getId()));
+        UUID planned = flight(UUID.fromString(handed.get("id").asString()), 1, "PLANNED");
+        JsonNode waiting =
+                parse(requestCancellation(customerToken, handed, REASON).andExpect(status().isCreated()));
+
+        action(managerToken, waiting, "RECALL", Map.of()).andExpect(status().isBadRequest());
+        action(secondToken, waiting, "RECALL", REASON)
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("TICKET_NOT_RESPONSIBLE"));
+        action(customerToken, waiting, "RECALL", REASON).andExpect(status().isForbidden());
+        action(managerToken, handed, "RECALL", REASON)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("VERSION_CONFLICT"));
+
+        JsonNode recalled = act(managerToken, waiting, "RECALL", REASON);
+        assertThat(recalled.get("status").asString()).isEqualTo("IN_PROGRESS");
+        assertThat(recalled.get("currentAssigneeId").asString())
+                .isEqualTo(manager.getId().toString());
+        assertThat(flightStatus(planned)).isEqualTo("PLANNED");
+        assertThat(notified(expert.getId())).containsExactlyInAnyOrder("ASSIGN", "ASSIGNMENT_RECALLED");
+        assertThat(notified(manager.getId())).contains("RECALL");
+        mvc.perform(get(path(recalled)).header("Authorization", bearer(login(expert))))
+                .andExpect(status().isOk());
+        mvc.perform(get(path(recalled) + "/history").header("Authorization", bearer(customerToken)))
+                .andExpect(jsonPath("$[?(@.type == 'RECALL')]").isEmpty());
+        // Yêu cầu hủy vẫn còn đó và phải được quyết định trước khi làm tiếp.
+        action(managerToken, recalled, "REQUEST_INFORMATION", Map.of("content", "Which gate?"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("CANCELLATION_PENDING"));
+        assertThat(db.queryForObject(
+                        """
+                SELECT count(*) FROM public.audit_events
+                WHERE ticket_id = ? AND action_code = 'RECALL' AND reason IS NOT NULL
+                """, Integer.class, UUID.fromString(recalled.get("id").asString())))
+                .isEqualTo(1);
+    }
+
+    /** Gọi thẳng service vì lần gửi lặp không đổi dữ liệu nên cũng không ghi nhật ký. */
+    @Test
+    void repeatedRecallReturnsTheFirstResult() throws Exception {
+        UserAccount second = user("second", Role.MANAGER);
+        JsonNode handed = act(managerToken, accepted(), "ASSIGN", Map.of("recipientId", second.getId()));
+        UUID id = UUID.fromString(handed.get("id").asString());
+        var recall = new Command(
+                version(handed),
+                Action.RECALL,
+                null,
+                "Back to me",
+                null,
+                null,
+                null,
+                null,
+                null,
+                UUID.randomUUID(),
+                null,
+                null);
+        Summary first = tickets.act(id, manager.getId(), recall);
+        assertThat(tickets.act(id, manager.getId(), recall)).isEqualTo(first);
+    }
+
+    @Test
+    void whoeverAcceptsBecomesResponsibleAndReceivesTheCustomersReplies() throws Exception {
+        UserAccount second = user("second", Role.MANAGER);
+        String secondToken = login(second);
+        JsonNode review = act(managerToken, submitted(), "START_REVIEW", Map.of());
+        JsonNode handed = act(managerToken, review, "ASSIGN", Map.of("recipientId", second.getId()));
+        assertThat(handed.get("status").asString()).isEqualTo("UNDER_REVIEW");
+        JsonNode accepted = act(secondToken, handed, "ACCEPT", Map.of());
+        assertThat(accepted.get("assignedManagerId").asString())
+                .isEqualTo(second.getId().toString());
+        // Người chỉ bàn giao trước khi tiếp nhận không thu hồi được, nhưng vẫn thấy phiếu trong danh sách.
+        action(managerToken, accepted, "RECALL", REASON).andExpect(status().isForbidden());
+        assertThat(count(managerToken, "")).isEqualTo(1);
+        JsonNode asked = act(secondToken, accepted, "REQUEST_INFORMATION", Map.of("content", "Which gate?"));
+        JsonNode answered = act(customerToken, asked, "PROVIDE_INFORMATION", Map.of("content", "North"));
+        assertThat(answered.get("currentAssigneeId").asString())
+                .isEqualTo(second.getId().toString());
+    }
+
+    @Test
+    void managerCancelsTheWholeTicketUnlessAFlightIsInTheAir() throws Exception {
+        JsonNode accepted = accepted();
+        UUID ticket = UUID.fromString(accepted.get("id").asString());
+        UUID planned = flight(ticket, 1, "PLANNED");
+        UUID flying = flight(ticket, 2, "IN_FLIGHT");
+        action(managerToken, accepted, "CANCEL", Map.of()).andExpect(status().isBadRequest());
+        action(managerToken, accepted, "CANCEL", REASON)
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("FLIGHT_IN_PROGRESS"));
+        assertThat(flightStatus(planned)).isEqualTo("PLANNED");
+        db.update("UPDATE public.flight_records SET status = 'COMPLETED' WHERE id = ?", flying);
+        JsonNode cancelled = act(managerToken, accepted, "CANCEL", REASON);
+        assertThat(cancelled.get("status").asString()).isEqualTo("CANCELLED");
+        assertThat(flightStatus(planned)).isEqualTo("CANCELLED");
+        assertThat(flightStatus(flying)).isEqualTo("COMPLETED");
+        assertThat(customerEvents()).contains("CANCEL");
+    }
+
+    @Test
+    void theResultWaitsUntilNoFlightIsPlannedOrInTheAir() throws Exception {
+        JsonNode accepted = accepted();
+        UUID flight = flight(UUID.fromString(accepted.get("id").asString()), 1, "PLANNED");
+        Map<String, Object> result = Map.of("content", "Sprayed", "outcome", "COMPLETED");
+        for (String unfinished : List.of("PLANNED", "IN_FLIGHT")) {
+            db.update("UPDATE public.flight_records SET status = ? WHERE id = ?", unfinished, flight);
+            action(managerToken, accepted, "RESOLVE", result)
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("FLIGHT_NOT_FINISHED"));
+        }
+        db.update("UPDATE public.flight_records SET status = 'ABORTED' WHERE id = ?", flight);
+        assertThat(act(managerToken, accepted, "RESOLVE", result).get("status").asString())
+                .isEqualTo("RESOLVED");
+    }
+
+    @Test
+    void historyKeepsEveryVersionTheCustomerSentAndNamesThePeople() throws Exception {
+        JsonNode reviewed = act(managerToken, submitted(), "START_REVIEW", Map.of());
+        JsonNode asked = act(managerToken, reviewed, "REQUEST_INFORMATION", Map.of("content", "Which crop?"));
+        JsonNode edited = parse(send(
+                        put(path(asked) + "/draft"),
+                        customerToken,
+                        Map.of(
+                                "version",
+                                version(asked),
+                                "title",
+                                "Spray rice",
+                                "mission",
+                                Map.of(
+                                        "fieldId",
+                                        fieldId,
+                                        "missionTypeId",
+                                        missionType,
+                                        "objective",
+                                        "Spray rice",
+                                        "requestedStartAt",
+                                        "2099-01-01T06:00:00+07:00",
+                                        "requestedEndAt",
+                                        "2099-01-01T11:00:00+07:00")))
+                .andExpect(status().isOk()));
+        JsonNode sent = act(customerToken, edited, "PROVIDE_INFORMATION", Map.of("content", "Rice"));
+        for (String token : List.of(customerToken, managerToken)) {
+            mvc.perform(get(path(sent) + "/history").header("Authorization", bearer(token)))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$[?(@.type == 'SUBMIT')].details.submitted.mission.objective")
+                            .value("Spray crop"))
+                    .andExpect(jsonPath("$[?(@.type == 'SUBMIT')].details.submitted.title")
+                            .value("Spray request"))
+                    .andExpect(jsonPath("$[?(@.type == 'PROVIDE_INFORMATION')].details.submitted.mission.objective")
+                            .value("Spray rice"))
+                    .andExpect(jsonPath("$[?(@.type == 'PROVIDE_INFORMATION')].actorName")
+                            .value("Customer"))
+                    .andExpect(jsonPath("$[?(@.type == 'PROVIDE_INFORMATION')].recipientName")
+                            .value("manager"));
+        }
+        send(post(path(sent) + "/comments"), managerToken, Map.of("content", "Thanks"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.authorName").value("manager"));
+        assertThat(comments(customerToken, sent).get(0).get("authorName").asString())
+                .isEqualTo("manager");
+    }
+
+    @Test
+    void customersSeeTheResponsibleManagerInsteadOfWhoHoldsTheTicketInside() throws Exception {
+        UserAccount expert = user("expert", Role.EXPERT);
+        JsonNode handed = act(managerToken, accepted(), "ASSIGN", Map.of("recipientId", expert.getId()));
+        assertThat(handed.get("currentAssigneeName").asString()).isEqualTo("expert");
+        JsonNode detail = parse(mvc.perform(get(path(handed)).header("Authorization", bearer(customerToken)))
+                        .andExpect(status().isOk()))
+                .get("ticket");
+        JsonNode listed = parse(mvc.perform(get("/api/v1/tickets").header("Authorization", bearer(customerToken)))
+                        .andExpect(status().isOk()))
+                .get("items")
+                .get(0);
+        JsonNode cancelling =
+                parse(requestCancellation(customerToken, handed, REASON).andExpect(status().isCreated()));
+        for (JsonNode seen : List.of(detail, listed, cancelling)) {
+            assertThat(seen.get("currentAssigneeId").asString())
+                    .isEqualTo(manager.getId().toString());
+            assertThat(seen.get("currentAssigneeName").asString()).isEqualTo("manager");
+        }
+    }
+
+    private JsonNode comments(String token, JsonNode ticket) throws Exception {
+        return parse(mvc.perform(get(path(ticket) + "/comments").header("Authorization", bearer(token)))
+                .andExpect(status().isOk()));
     }
 
     @Test
@@ -319,7 +590,7 @@ class TicketCancellationIntegrationTest extends ApiIntegrationTest {
     }
 
     private static Command submit(long version, UUID requestId) {
-        return new Command(version, Action.SUBMIT, null, null, null, null, null, null, null, requestId);
+        return new Command(version, Action.SUBMIT, null, null, null, null, null, null, null, requestId, null, null);
     }
 
     private long count(String token, String query) throws Exception {

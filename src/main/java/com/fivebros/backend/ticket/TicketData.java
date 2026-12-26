@@ -16,7 +16,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import com.fivebros.backend.area.dto.BoundaryPreview;
-import com.fivebros.backend.ticket.dto.TicketDtos.AssignableManager;
+import com.fivebros.backend.security.Role;
+import com.fivebros.backend.ticket.dto.TicketDtos.Assignee;
 import com.fivebros.backend.ticket.dto.TicketDtos.Attachment;
 import com.fivebros.backend.ticket.dto.TicketDtos.Cancellation;
 import com.fivebros.backend.ticket.dto.TicketDtos.CancellationStatus;
@@ -30,7 +31,7 @@ import com.fivebros.backend.ticket.dto.TicketDtos.Labels;
 
 @Repository
 class TicketData {
-    static final long DOCUMENT_LIMIT_BYTES = 10_000_000;
+    static final long IMAGE_LIMIT_BYTES = 10_000_000;
     static final int DOCUMENT_LIMIT_COUNT = 10;
     private final JdbcTemplate db;
     private final ObjectMapper json;
@@ -68,23 +69,25 @@ class TicketData {
                 .findFirst();
     }
 
-    boolean activeManager(UUID id) {
-        return exists("""
-                SELECT EXISTS (
-                    SELECT 1 FROM public.user_accounts u JOIN public.user_roles r ON r.user_id = u.id
-                    WHERE u.id = ? AND u.status = 'ACTIVE' AND r.role = 'MANAGER'
-                )
-                """, id);
+    /** Người nhận phiếu được: Manager khác hoặc Expert đang hoạt động, trừ chính người đang giao. */
+    List<Assignee> assignees(UUID actor) {
+        return db.query(
+                """
+                SELECT u.id, u.full_name, r.role
+                FROM public.user_accounts u JOIN public.user_roles r ON r.user_id = u.id
+                WHERE u.status = 'ACTIVE' AND u.id <> ? AND r.role IN ('MANAGER', 'EXPERT')
+                ORDER BY r.role DESC, u.full_name, u.id
+                """,
+                (rs, row) -> new Assignee(rs.getObject(1, UUID.class), rs.getString(2), Role.valueOf(rs.getString(3))),
+                actor);
     }
 
-    /** Mọi Manager nhận phiếu được, trừ chính người đang giao. */
-    List<AssignableManager> assignableManagers(UUID actor) {
-        return db.query("""
-                SELECT u.id, u.full_name FROM public.user_accounts u
-                WHERE u.status = 'ACTIVE' AND u.id <> ?
-                  AND EXISTS (SELECT 1 FROM public.user_roles r WHERE r.user_id = u.id AND r.role = 'MANAGER')
-                ORDER BY u.full_name, u.id
-                """, (rs, row) -> new AssignableManager(rs.getObject(1, UUID.class), rs.getString(2)), actor);
+    /** Lần thu hồi này đã được ghi nhận, dùng khi người dùng bấm lại vì mạng chậm. */
+    boolean recalled(UUID ticket, UUID actor, UUID request) {
+        return exists("""
+                SELECT EXISTS (SELECT 1 FROM public.ticket_events
+                    WHERE ticket_id = ? AND actor_id = ? AND event_type = 'RECALL' AND payload->>'requestId' = ?)
+                """, ticket, actor, request.toString());
     }
 
     /** Lấy một lần cho cả trang, để danh sách không phải hỏi database theo từng phiếu. */
@@ -143,14 +146,14 @@ class TicketData {
         return "%s-%06d".formatted(mission ? "NV" : "CD", number);
     }
 
-    boolean hasWorkToReconcile(UUID ticket) {
+    /** Cánh đồng đã được sửa theo phiếu thì hủy phiếu không trả lại được như cũ. */
+    boolean fieldWorkRecorded(UUID ticket) {
         return exists("""
-                SELECT EXISTS (SELECT 1 FROM public.flight_records WHERE ticket_id = ? AND status <> 'CANCELLED')
-                    OR EXISTS (SELECT 1 FROM public.field_requests WHERE ticket_id = ?
+                SELECT EXISTS (SELECT 1 FROM public.field_requests WHERE ticket_id = ?
                         AND (verified_at IS NOT NULL OR created_field_id IS NOT NULL))
                     OR EXISTS (SELECT 1 FROM public.ticket_events WHERE ticket_id = ?
                         AND event_type = 'FIELD_EXECUTED')
-                """, ticket, ticket, ticket);
+                """, ticket, ticket);
     }
 
     void addCancellation(UUID id, Ticket ticket, UUID customer, String reason, Instant time) {
@@ -228,12 +231,12 @@ class TicketData {
                 SELECT count(*) FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
                 WHERE m.ticket_id = ? AND m.author_id = ?
                   AND a.mime_type IN ('application/pdf', 'image/jpeg', 'image/png')
-                  AND a.size_bytes > 0 AND a.size_bytes <= ?
+                  AND a.size_bytes > 0
                   AND NOT EXISTS (
                       SELECT 1 FROM public.ticket_events e WHERE e.ticket_id = m.ticket_id
                       AND e.event_type IN ('FIELD_DOCUMENT_REMOVED', 'DOCUMENT_REMOVED') AND e.payload->>'attachmentId' = a.id::text
                   )
-                """, Integer.class, ticket, customer, DOCUMENT_LIMIT_BYTES);
+                """, Integer.class, ticket, customer);
     }
 
     Optional<FieldView> field(UUID ticket) {
@@ -321,21 +324,30 @@ class TicketData {
         return id;
     }
 
+    /** Việc giao phiếu giữa nhân viên luôn là nội bộ, kể cả dòng ghi trước khi có luật này. */
     List<Event> events(UUID ticket, boolean customer) {
         return db.query(
                 """
-                SELECT id, event_type, actor_id, recipient_id, occurred_at, reason, payload::text
-                FROM public.ticket_events WHERE ticket_id = ? AND (NOT ? OR customer_visible)
-                ORDER BY occurred_at, id
+                SELECT e.id, e.event_type, e.actor_id, COALESCE(ac.display_name, a.full_name),
+                       e.recipient_id, COALESCE(rc.display_name, r.full_name), e.occurred_at, e.reason, e.payload::text
+                FROM public.ticket_events e
+                LEFT JOIN public.user_accounts a ON a.id = e.actor_id
+                LEFT JOIN public.customer_profiles ac ON ac.user_id = e.actor_id
+                LEFT JOIN public.user_accounts r ON r.id = e.recipient_id
+                LEFT JOIN public.customer_profiles rc ON rc.user_id = e.recipient_id
+                WHERE e.ticket_id = ? AND (NOT ? OR e.customer_visible AND e.event_type <> 'ASSIGN')
+                ORDER BY e.occurred_at, e.id
                 """,
                 (rs, row) -> new Event(
                         rs.getObject(1, UUID.class),
                         rs.getString(2),
                         rs.getObject(3, UUID.class),
-                        rs.getObject(4, UUID.class),
-                        rs.getTimestamp(5).toInstant(),
+                        rs.getString(4),
+                        rs.getObject(5, UUID.class),
                         rs.getString(6),
-                        rs.getString(7) == null ? null : json.readTree(rs.getString(7))),
+                        rs.getTimestamp(7).toInstant(),
+                        rs.getString(8),
+                        rs.getString(9) == null ? null : json.readTree(rs.getString(9))),
                 ticket,
                 customer);
     }
@@ -352,42 +364,71 @@ class TicketData {
                 """, UUID.randomUUID(), ticket.id, ticket.customerId, type, eventId.toString(), Timestamp.from(time));
     }
 
-    void notifyManager(Ticket ticket, UUID manager, String type, Instant time) {
+    void notifyStaff(Ticket ticket, UUID recipient, String type, Instant time) {
         db.update(
                 """
                 INSERT INTO public.internal_notifications (id, recipient_id, event_code, ticket_id, message, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
                 UUID.randomUUID(),
-                manager,
+                recipient,
                 type,
                 ticket.id,
                 "Ticket " + ticket.code + ": " + type,
                 Timestamp.from(time));
     }
 
-    Comment addComment(UUID ticket, UUID actor, boolean customer, String content, Instant time) {
+    Comment addComment(UUID ticket, UUID actor, boolean customer, boolean internal, String content, Instant time) {
         UUID id = UUID.randomUUID();
-        db.update("""
+        db.update(
+                """
                 INSERT INTO public.ticket_messages (id, ticket_id, author_id, author_kind, visibility, body, created_at)
-                VALUES (?, ?, ?, ?, 'CUSTOMER_VISIBLE', ?, ?)
-                """, id, ticket, actor, customer ? "CUSTOMER" : "INTERNAL", content, Timestamp.from(time));
-        return new Comment(id, actor, content, time);
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                id,
+                ticket,
+                actor,
+                customer ? "CUSTOMER" : "INTERNAL",
+                internal ? "INTERNAL" : "CUSTOMER_VISIBLE",
+                content,
+                Timestamp.from(time));
+        return new Comment(id, actor, displayName(actor), content, internal, time);
+    }
+
+    private String displayName(UUID user) {
+        return db.queryForObject("""
+                SELECT COALESCE(c.display_name, u.full_name) FROM public.user_accounts u
+                LEFT JOIN public.customer_profiles c ON c.user_id = u.id WHERE u.id = ?
+                """, String.class, user);
+    }
+
+    /** Còn lượt đã lên lịch hoặc đang bay thì chưa có kết quả cuối cùng của cả phiếu. */
+    boolean hasUnfinishedFlight(UUID ticket) {
+        return exists("""
+                SELECT EXISTS (SELECT 1 FROM public.flight_records
+                    WHERE ticket_id = ? AND status IN ('PLANNED', 'IN_FLIGHT'))
+                """, ticket);
     }
 
     List<Comment> comments(UUID ticket, boolean customer) {
         return db.query(
                 """
-                SELECT id, author_id, body, created_at FROM public.ticket_messages
-                WHERE ticket_id = ? AND (NOT ? OR visibility = 'CUSTOMER_VISIBLE')
-                  AND NOT EXISTS (SELECT 1 FROM public.ticket_attachments a WHERE a.message_id = ticket_messages.id)
-                ORDER BY created_at, id
+                SELECT m.id, m.author_id, COALESCE(c.display_name, u.full_name), m.body,
+                       m.visibility <> 'CUSTOMER_VISIBLE', m.created_at
+                FROM public.ticket_messages m
+                LEFT JOIN public.user_accounts u ON u.id = m.author_id
+                LEFT JOIN public.customer_profiles c ON c.user_id = m.author_id
+                WHERE m.ticket_id = ? AND (NOT ? OR m.visibility = 'CUSTOMER_VISIBLE')
+                  AND NOT EXISTS (SELECT 1 FROM public.ticket_attachments a WHERE a.message_id = m.id)
+                ORDER BY m.created_at, m.id
                 """,
                 (rs, row) -> new Comment(
                         rs.getObject(1, UUID.class),
                         rs.getObject(2, UUID.class),
                         rs.getString(3),
-                        rs.getTimestamp(4).toInstant()),
+                        rs.getString(4),
+                        rs.getBoolean(5),
+                        rs.getTimestamp(6).toInstant()),
                 ticket,
                 customer);
     }

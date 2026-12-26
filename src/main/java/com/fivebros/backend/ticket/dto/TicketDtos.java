@@ -2,6 +2,7 @@ package com.fivebros.backend.ticket.dto;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -19,6 +20,8 @@ import tools.jackson.databind.JsonNode;
 
 import com.fivebros.backend.area.dto.CustomerFieldDtos.CustomerField;
 import com.fivebros.backend.area.dto.PolygonGeometry;
+import com.fivebros.backend.security.Role;
+import com.fivebros.backend.ticket.MissionSlot;
 import com.fivebros.backend.ticket.TicketStatus;
 
 public final class TicketDtos {
@@ -46,6 +49,10 @@ public final class TicketDtos {
         ACCEPT,
         REJECT,
         ASSIGN,
+        /** Manager đã tiếp nhận lấy lại phiếu đang giao cho người khác. */
+        RECALL,
+        /** Expert gửi ý kiến nội bộ và trả phiếu về Manager phụ trách. */
+        RETURN_TO_MANAGER,
         PROPOSE_CHANGE,
         ACCEPT_CHANGE,
         REQUEST_CHANGES,
@@ -107,6 +114,10 @@ public final class TicketDtos {
             Instant requestedEndAt,
             JsonNode parameters) {}
 
+    /**
+     * requestedDate và requestedSlot là lịch khách muốn khi yêu cầu chỉnh lại đề xuất; không bắt buộc. requestId dùng
+     * cho SUBMIT và RECALL.
+     */
     public record Command(
             @NotNull @PositiveOrZero Long version,
             @NotNull Action action,
@@ -117,7 +128,9 @@ public final class TicketDtos {
             Outcome outcome,
             @Valid MissionInput mission,
             @Valid FieldInput field,
-            UUID requestId) {}
+            UUID requestId,
+            LocalDate requestedDate,
+            MissionSlot requestedSlot) {}
 
     public record CancellationInput(
             @NotNull @PositiveOrZero Long version,
@@ -175,26 +188,32 @@ public final class TicketDtos {
             Instant requestedStartAt,
             Instant requestedEndAt) {}
 
-    /** Người nhận được chọn khi giao phiếu; cố ý không kèm email. */
-    public record AssignableManager(UUID id, String name) {}
+    /** Manager hoặc Expert chọn được khi giao phiếu; cố ý không kèm email. */
+    public record Assignee(UUID id, String name, Role role) {}
 
     public record Revision(
             int number, String status, MissionInput requirements, FieldInput field, String changeReason) {}
 
+    /** details.submitted là nội dung phiếu đúng lúc khách bấm gửi; khách sửa lại sau đó thì bản này vẫn còn. */
     public record Event(
             UUID id,
             String type,
             UUID actorId,
+            String actorName,
             UUID recipientId,
+            String recipientName,
             Instant occurredAt,
             String reason,
             JsonNode details) {}
 
     public record Detail(Summary ticket, FieldView field, List<Revision> revisions) {}
 
-    public record CommentInput(@NotBlank @Size(max = 8000) String content) {}
+    /** Bỏ trống internal là công khai. Khách luôn gửi công khai, Expert luôn gửi nội bộ. */
+    public record CommentInput(@NotBlank @Size(max = 8000) String content, Boolean internal) {}
 
-    public record Comment(UUID id, UUID authorId, String content, Instant createdAt) {}
+    /** Khách không bao giờ nhận trao đổi có internal = true. */
+    public record Comment(
+            UUID id, UUID authorId, String authorName, String content, boolean internal, Instant createdAt) {}
 
     public record Attachment(UUID id, String fileName, long sizeBytes, Instant uploadedAt, boolean removed) {}
 }

@@ -15,17 +15,23 @@ import com.fivebros.backend.ticket.dto.TicketDtos.Kind;
 /** Bộ lọc danh sách phiếu. Phạm vi được xem luôn áp trước, bộ lọc chỉ thu hẹp thêm. */
 record TicketFilter(Kind kind, Set<TicketStatus> statuses, boolean assignedToMe, String search) {
 
-    Specification<Ticket> forActor(UUID actor, boolean customer) {
+    /** @param handedTo phiếu từng giao cho người xem; chỉ dùng cho Expert, null với vai trò khác */
+    Specification<Ticket> forActor(UUID actor, boolean customer, Set<UUID> handedTo) {
         return (ticket, query, where) -> {
             List<Predicate> all = new ArrayList<>();
             if (customer) all.add(where.equal(ticket.get("customerId"), actor));
-            else {
+            else if (handedTo != null) {
+                Predicate holding = where.equal(ticket.get("currentAssigneeId"), actor);
+                all.add(
+                        handedTo.isEmpty()
+                                ? holding
+                                : where.or(holding, ticket.get("id").in(handedTo)));
+            } else {
+                // Manager thấy mọi phiếu khách đã gửi; bản nháp, kể cả nháp đã hủy, là của riêng khách.
                 all.add(where.or(
-                        where.equal(ticket.get("assignedManagerId"), actor),
-                        where.equal(ticket.get("currentAssigneeId"), actor),
-                        where.and(
-                                where.isNull(ticket.get("assignedManagerId")),
-                                where.equal(ticket.get("status"), TicketStatus.SUBMITTED))));
+                        where.isNotNull(ticket.get("submittedAt")),
+                        where.isNotNull(ticket.get("assignedManagerId")),
+                        where.not(ticket.get("status").in(TicketStatus.DRAFT, TicketStatus.CANCELLED))));
             }
             if (assignedToMe) all.add(where.equal(ticket.get("currentAssigneeId"), actor));
             if (kind != null) all.add(where.equal(ticket.get("ticketType"), kind.name()));

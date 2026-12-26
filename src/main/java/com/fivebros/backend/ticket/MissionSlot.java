@@ -9,13 +9,12 @@ import org.springframework.http.HttpStatus;
 
 import com.fivebros.backend.common.error.ApiException;
 
-/** BR-27: khách chọn một ngày, sớm nhất hôm nay + 2, và đúng một khung giờ theo giờ Việt Nam. */
-enum MissionSlot {
+/** Khách chọn một ngày chưa qua và đúng một khung giờ theo giờ Việt Nam. */
+public enum MissionSlot {
     MORNING(LocalTime.of(6, 0), LocalTime.of(11, 0)),
     AFTERNOON(LocalTime.of(13, 0), LocalTime.of(18, 0));
 
     static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
-    static final int DAYS_AHEAD = 2;
 
     private final LocalTime from;
     private final LocalTime to;
@@ -42,13 +41,17 @@ enum MissionSlot {
                 HttpStatus.BAD_REQUEST, "INVALID_TIME_SLOT", "Choose one day and either 06:00-11:00 or 13:00-18:00");
     }
 
-    static void requireBookable(Instant start, Instant now) {
-        LocalDate earliest = now.atZone(ZONE).toLocalDate().plusDays(DAYS_AHEAD);
-        if (start.atZone(ZONE).toLocalDate().isBefore(earliest)) {
-            throw new ApiException(
-                    HttpStatus.BAD_REQUEST,
-                    "MISSION_DATE_TOO_SOON",
-                    "Book at least " + DAYS_AHEAD + " days ahead; the earliest day is " + earliest);
-        }
+    static void requireNotPast(LocalDate day, Instant now) {
+        if (day.isBefore(now.atZone(ZONE).toLocalDate())) throw past();
+    }
+
+    /** Đặt trong hôm nay vẫn được, miễn là khung giờ đó chưa kết thúc. */
+    static void requireUpcoming(Instant end, Instant now) {
+        if (!end.isAfter(now)) throw past();
+    }
+
+    private static ApiException past() {
+        return new ApiException(
+                HttpStatus.BAD_REQUEST, "MISSION_DATE_IN_PAST", "Choose a day and time slot that have not passed");
     }
 }

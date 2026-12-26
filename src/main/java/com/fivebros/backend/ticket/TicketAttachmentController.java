@@ -25,7 +25,7 @@ import com.fivebros.backend.ticket.dto.TicketDtos.Attachment;
 
 @RestController
 @RequestMapping("/api/v1/tickets/{id}/attachments")
-@PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER')")
+@PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER', 'EXPERT')")
 public class TicketAttachmentController {
     private final TicketAttachments attachments;
 

@@ -140,6 +140,7 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 Map.of("outcome", "COMPLETED", "content", "Final result"));
         JsonNode closed = done(customerToken, version(second), "CLOSE", "CLOSED", Map.of());
         assertThat(closed.get("closedBy").asString()).isEqualTo(customerId.toString());
+        assertThat(closed.get("currentAssigneeId").asString()).isEqualTo(managerId.toString());
         mvc.perform(get(path() + "/history").header("Authorization", bearer(customerToken)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath(
@@ -283,11 +284,23 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("TICKET_NOT_ASSIGNED"));
 
-        JsonNode handedOver = done(managerToken, v, "ASSIGN", "IN_PROGRESS", Map.of("recipientId", colleague.getId()));
+        JsonNode handedOver = done(
+                managerToken,
+                v,
+                "ASSIGN",
+                "IN_PROGRESS",
+                Map.of("recipientId", colleague.getId(), "content", "Khách khó tính"));
         v = version(handedOver);
         assertThat(handedOver.get("assignedManagerId").asString()).isEqualTo(managerId.toString());
         assertThat(notified(colleague.getId())).containsExactly("ASSIGN");
         assertThat(audited()).last().isEqualTo("MANAGER ASSIGN");
+
+        // Khách không thấy việc giao phiếu và ghi chú bàn giao giữa nhân viên.
+        mvc.perform(get(path() + "/history").header("Authorization", bearer(managerToken)))
+                .andExpect(jsonPath("$[?(@.type == 'ASSIGN')].details.content").value("Khách khó tính"));
+        mvc.perform(get(path() + "/history").header("Authorization", bearer(customerToken)))
+                .andExpect(jsonPath("$[?(@.type == 'ACCEPT')]").isNotEmpty())
+                .andExpect(jsonPath("$[?(@.type == 'ASSIGN')]").isEmpty());
 
         action(managerToken, v, "REQUEST_INFORMATION", question).andExpect(status().isForbidden());
         mvc.perform(get(path()).header("Authorization", bearer(managerToken))).andExpect(status().isOk());
@@ -357,7 +370,7 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
     }
 
     private LocalDate missionDay() {
-        return LocalDate.now(clock.withZone(MissionSlot.ZONE)).plusDays(MissionSlot.DAYS_AHEAD);
+        return LocalDate.now(clock.withZone(MissionSlot.ZONE)).plusDays(1);
     }
 
     private ResultActions saveField(long version) throws Exception {

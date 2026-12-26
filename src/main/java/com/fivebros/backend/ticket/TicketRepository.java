@@ -1,6 +1,7 @@
 package com.fivebros.backend.ticket;
 
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import jakarta.persistence.LockModeType;
@@ -15,6 +16,13 @@ interface TicketRepository extends JpaRepository<Ticket, UUID>, JpaSpecification
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select t from Ticket t where t.id = :id")
     Optional<Ticket> lockById(@Param("id") UUID id);
+
+    /** Những phiếu từng giao cho người này, để Expert còn xem lại sau khi đã trả ý kiến. */
+    @Query(value = """
+            SELECT DISTINCT event.ticket_id FROM public.ticket_events event
+            WHERE event.recipient_id = :recipientId AND event.event_type = 'ASSIGN'
+            """, nativeQuery = true)
+    Set<UUID> findTicketsHandedTo(@Param("recipientId") UUID recipientId);
 
     /** Operator của phiên bản kế hoạch mới nhất; đổi Operator thì người cũ mất quyền ngay. */
     @Query(value = """

@@ -16,7 +16,6 @@ import tools.jackson.databind.node.ObjectNode;
 
 import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.common.error.ApiException;
-import com.fivebros.backend.planning.FleetPlanImpact;
 import com.fivebros.backend.ticket.dto.TicketDtos.*;
 
 /**
@@ -32,7 +31,6 @@ class TicketCancellations {
     private final TicketRequirements requirements;
     private final TicketAccessService access;
     private final TicketData data;
-    private final FleetPlanImpact plans;
     private final ObjectMapper json;
 
     TicketCancellations(
@@ -41,14 +39,12 @@ class TicketCancellations {
             TicketRequirements requirements,
             TicketAccessService access,
             TicketData data,
-            FleetPlanImpact plans,
             ObjectMapper json) {
         this.tickets = tickets;
         this.repository = repository;
         this.requirements = requirements;
         this.access = access;
         this.data = data;
-        this.plans = plans;
         this.json = json;
     }
 
@@ -73,8 +69,8 @@ class TicketCancellations {
         ObjectNode before = tickets.snapshot(ticket);
         data.addCancellation(request, ticket, actor, reason, now);
         finish(ticket, actor, manager, AuditCodes.Action.REQUEST_CANCELLATION, request, before, reason, now);
-        if (manager != null) data.notifyManager(ticket, manager, "CANCELLATION_REQUESTED", now);
-        return tickets.describe(ticket);
+        if (manager != null) data.notifyStaff(ticket, manager, "CANCELLATION_REQUESTED", now);
+        return tickets.describe(ticket, actor);
     }
 
     @Transactional
@@ -92,12 +88,7 @@ class TicketCancellations {
         ObjectNode before = tickets.snapshot(ticket);
         boolean approve = input.approve();
         if (approve) {
-            if (!plans.cancelTicketFlights(id, pending.reason(), actor, now)) {
-                throw new ApiException(
-                        HttpStatus.CONFLICT,
-                        "FLIGHT_IN_PROGRESS",
-                        "Wait for the flight in progress to finish before cancelling the ticket");
-            }
+            tickets.cancelFlights(ticket, pending.reason(), actor, now);
             requirements
                     .find(ticket, RequirementRevisionStatus.WAITING_CUSTOMER)
                     .ifPresent(revision -> revision.revisionStatus = RequirementRevisionStatus.SUPERSEDED);
@@ -110,13 +101,13 @@ class TicketCancellations {
         String action = approve ? AuditCodes.Action.APPROVE_CANCELLATION : AuditCodes.Action.REJECT_CANCELLATION;
         UUID event = finish(ticket, actor, ticket.customerId, action, request, before, reason, now);
         data.notifyCustomer(ticket, action, event, now);
-        return tickets.describe(ticket);
+        return tickets.describe(ticket, actor);
     }
 
-    /** Manager đang xử lý; phiếu đang chờ khách trả lời thì là Manager đã tiếp nhận. */
-    private static UUID decider(Ticket ticket) {
-        boolean withCustomer = ticket.currentAssigneeId == null || ticket.currentAssigneeId.equals(ticket.customerId);
-        return withCustomer ? ticket.assignedManagerId : ticket.currentAssigneeId;
+    /** Manager đang xử lý; phiếu đang ở khách hoặc Expert thì là Manager đã tiếp nhận. */
+    private UUID decider(Ticket ticket) {
+        boolean withManager = ticket.currentAssigneeId != null && access.isActiveManager(ticket.currentAssigneeId);
+        return withManager ? ticket.currentAssigneeId : ticket.assignedManagerId;
     }
 
     private UUID finish(

@@ -43,7 +43,7 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
     private UUID fieldId;
     private UUID missionType;
     private JsonNode ticket;
-    private LocalDate earliest;
+    private LocalDate day;
 
     @DynamicPropertySource
     static void attachmentStorage(DynamicPropertyRegistry properties) {
@@ -56,7 +56,7 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
         UserAccount manager = user("manager", Role.MANAGER);
         customerToken = login(customer);
         managerToken = login(manager);
-        earliest = LocalDate.now(clock.withZone(MissionSlot.ZONE)).plusDays(2);
+        day = LocalDate.now(clock.withZone(MissionSlot.ZONE)).plusDays(1);
         fieldId = UUID.randomUUID();
         missionType = UUID.randomUUID();
         ticket = parse(send(
@@ -100,15 +100,15 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
-    void submissionNeedsADayTwoDaysAheadAndExactlyOneSlot() throws Exception {
-        Instant six = MissionSlot.MORNING.startsAt(earliest);
-        Instant eleven = MissionSlot.MORNING.endsAt(earliest);
+    void submissionNeedsAnUpcomingDayAndExactlyOneSlot() throws Exception {
+        Instant six = MissionSlot.MORNING.startsAt(day);
+        Instant eleven = MissionSlot.MORNING.endsAt(day);
         refused(mission(six, null, 10), "INVALID_TICKET_REQUIREMENTS");
         refused(mission(six.plusSeconds(3600), eleven, 10), "INVALID_TIME_SLOT");
-        refused(mission(six, MissionSlot.AFTERNOON.endsAt(earliest), 10), "INVALID_TIME_SLOT");
-        refused(mission(six, MissionSlot.MORNING.endsAt(earliest.plusDays(1)), 10), "INVALID_TIME_SLOT");
-        refused(mission(MissionSlot.MORNING, earliest.minusDays(1), 10), "MISSION_DATE_TOO_SOON");
-        save(mission(MissionSlot.AFTERNOON, earliest, 10));
+        refused(mission(six, MissionSlot.AFTERNOON.endsAt(day), 10), "INVALID_TIME_SLOT");
+        refused(mission(six, MissionSlot.MORNING.endsAt(day.plusDays(1)), 10), "INVALID_TIME_SLOT");
+        refused(mission(MissionSlot.MORNING, day.minusDays(2), 10), "MISSION_DATE_IN_PAST");
+        save(mission(MissionSlot.AFTERNOON, day, 10));
         act(customerToken, "SUBMIT", Map.of());
         assertThat(ticket.get("status").asString()).isEqualTo("SUBMITTED");
     }
@@ -116,22 +116,22 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
     @Test
     void amountsMustBeNumbersAboveZero() throws Exception {
         for (Object amount : new Object[] {0, -5, "10"}) {
-            refused(mission(MissionSlot.MORNING, earliest, amount), "INVALID_TICKET_REQUIREMENTS");
+            refused(mission(MissionSlot.MORNING, day, amount), "INVALID_TICKET_REQUIREMENTS");
         }
-        refused(mission(MissionSlot.MORNING, earliest, null), "INVALID_TICKET_REQUIREMENTS");
-        Map<String, Object> fertilizer = mission(MissionSlot.MORNING, earliest, 10);
+        refused(mission(MissionSlot.MORNING, day, null), "INVALID_TICKET_REQUIREMENTS");
+        Map<String, Object> fertilizer = mission(MissionSlot.MORNING, day, 10);
         fertilizer.put("parameters", Map.of("sprayVolumeL", 10, "fertilizerMassKg", 0));
         refused(fertilizer, "INVALID_TICKET_REQUIREMENTS");
-        save(mission(MissionSlot.MORNING, earliest, 0.5));
+        save(mission(MissionSlot.MORNING, day, 0.5));
         act(customerToken, "SUBMIT", Map.of());
     }
 
     @Test
-    void aTicketKeepsItsDayWhileWaitingButCannotMoveToAnEarlierOne() throws Exception {
-        save(mission(MissionSlot.MORNING, earliest, 10));
+    void aTicketKeepsItsDayWhileWaitingButCannotMoveToAPastOne() throws Exception {
+        save(mission(MissionSlot.MORNING, day, 10));
         act(customerToken, "SUBMIT", Map.of());
-        // Phiếu đã chờ một ngày: ngày đã đặt chỉ còn cách hôm nay 1 ngày.
-        LocalDate booked = earliest.minusDays(1);
+        // Phiếu chờ quá ngày đã đặt: giữ ngày cũ thì vẫn xử lý tiếp, đổi sang một ngày đã qua khác thì không.
+        LocalDate booked = day.minusDays(2);
         db.update(
                 """
                 UPDATE public.ticket_requirement_revisions SET requested_start_at = ?, requested_end_at = ?
@@ -144,7 +144,7 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
         act(managerToken, "REQUEST_INFORMATION", Map.of("content", "Which gate?"));
         draft(mission(MissionSlot.MORNING, booked.minusDays(1), 10))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MISSION_DATE_TOO_SOON"));
+                .andExpect(jsonPath("$.code").value("MISSION_DATE_IN_PAST"));
         save(mission(MissionSlot.AFTERNOON, booked, 10));
         act(customerToken, "PROVIDE_INFORMATION", Map.of("content", "The north gate"));
         act(managerToken, "START_REVIEW", Map.of());
@@ -154,13 +154,64 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
                 Map.of("reason", "Rain", "mission", mission(MissionSlot.MORNING, booked.minusDays(1), 10));
         action(managerToken, "PROPOSE_CHANGE", earlier)
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("MISSION_DATE_TOO_SOON"));
+                .andExpect(jsonPath("$.code").value("MISSION_DATE_IN_PAST"));
         act(
                 managerToken,
                 "PROPOSE_CHANGE",
                 Map.of("reason", "Rain", "mission", mission(MissionSlot.MORNING, booked, 10)));
         act(customerToken, "ACCEPT_CHANGE", Map.of("revisionNo", 2));
         assertThat(ticket.get("status").asString()).isEqualTo("IN_PROGRESS");
+    }
+
+    @Test
+    void customersAskForAnotherDayOrSlotWhenRefusingAProposal() throws Exception {
+        save(mission(MissionSlot.MORNING, day, 10));
+        act(customerToken, "SUBMIT", Map.of());
+        act(managerToken, "START_REVIEW", Map.of());
+        act(managerToken, "ACCEPT", Map.of());
+        act(
+                managerToken,
+                "PROPOSE_CHANGE",
+                Map.of("reason", "Rain", "mission", mission(MissionSlot.AFTERNOON, day, 10)));
+        action(customerToken, "REQUEST_CHANGES", Map.of("revisionNo", 2, "reason", "Busy"))
+                .andExpect(status().isBadRequest());
+        action(
+                        customerToken,
+                        "REQUEST_CHANGES",
+                        Map.of("revisionNo", 2, "reason", "Busy", "requestedDate", day.minusDays(2)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MISSION_DATE_IN_PAST"));
+        act(
+                customerToken,
+                "REQUEST_CHANGES",
+                Map.of(
+                        "revisionNo",
+                        2,
+                        "reason",
+                        "Busy",
+                        "requestedDate",
+                        day.plusDays(3),
+                        "requestedSlot",
+                        "MORNING"));
+        mvc.perform(get(path() + "/history").header("Authorization", bearer(managerToken)))
+                .andExpect(jsonPath("$[?(@.type == 'REQUEST_CHANGES')].details.requestedDate")
+                        .value(day.plusDays(3).toString()))
+                .andExpect(jsonPath("$[?(@.type == 'REQUEST_CHANGES')].details.requestedSlot")
+                        .value("MORNING"));
+    }
+
+    @Test
+    void largePdfsFollowTheAdminLimitWhileImagesStopAtTenMegabytes() throws Exception {
+        String large = "x".repeat(11_000_000);
+        upload(customerToken, "%PDF-1.7 " + large).andExpect(status().isCreated());
+        mvc.perform(post(path() + "/attachments")
+                        .param("version", ticket.get("version").asString())
+                        .param("fileName", "photo.png")
+                        .header("Authorization", bearer(customerToken))
+                        .contentType(MediaType.IMAGE_PNG)
+                        .content(("\u0089PNG\r\n\u001a\n" + large)
+                                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)))
+                .andExpect(status().is(413));
     }
 
     @Test
@@ -179,7 +230,7 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
                         .header("Authorization", bearer(customerToken)))
                 .andExpect(status().isNoContent());
 
-        save(mission(MissionSlot.MORNING, earliest, 10));
+        save(mission(MissionSlot.MORNING, day, 10));
         act(customerToken, "SUBMIT", Map.of());
         upload(customerToken, "%PDF-1.7 late").andExpect(status().isForbidden());
         mvc.perform(get(path() + "/attachments/" + file).header("Authorization", bearer(managerToken)))

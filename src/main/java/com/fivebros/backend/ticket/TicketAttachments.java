@@ -174,24 +174,25 @@ class TicketAttachments {
 
     private byte[] readDocument(InputStream input, DocumentType type) {
         SystemSettings limits = type == DocumentType.PDF ? settings.current() : null;
+        long maximum = limits == null ? TicketData.IMAGE_LIMIT_BYTES : limits.pdfMaxBytes();
         byte[] content;
         try {
-            content = input.readNBytes((int) TicketData.DOCUMENT_LIMIT_BYTES + 1);
+            content = input.readNBytes(Math.toIntExact(maximum + 1));
         } catch (IOException e) {
             throw invalidDocument("The upload was interrupted");
         }
         if (!Arrays.equals(type.signature, Arrays.copyOf(content, Math.min(content.length, type.signature.length)))) {
             throw invalidDocument("The file contents do not match the supplied document type");
         }
-        if (limits != null && content.length >= limits.pdfMaxBytes()) {
+        if (limits != null && content.length >= maximum) {
             throw new ApiException(
                     HttpStatus.PAYLOAD_TOO_LARGE,
                     "PDF_TOO_LARGE",
                     "Each PDF must be smaller than " + limits.getPdfMaxMb() + " MB");
         }
-        if (content.length > TicketData.DOCUMENT_LIMIT_BYTES) {
+        if (content.length > maximum) {
             throw new ApiException(
-                    HttpStatus.PAYLOAD_TOO_LARGE, "INVALID_DOCUMENT_FILE", "Each document must be at most 10 MB");
+                    HttpStatus.PAYLOAD_TOO_LARGE, "INVALID_DOCUMENT_FILE", "Each image must be at most 10 MB");
         }
         return content;
     }
