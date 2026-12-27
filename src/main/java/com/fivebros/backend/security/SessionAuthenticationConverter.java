@@ -18,10 +18,13 @@ import com.fivebros.backend.auth.AuthSessionRepository;
 public class SessionAuthenticationConverter implements Converter<Jwt, AbstractAuthenticationToken> {
 
     private final AuthSessionRepository sessions;
+    private final RolePermissionService permissions;
     private final Clock clock;
 
-    public SessionAuthenticationConverter(AuthSessionRepository sessions, Clock clock) {
+    public SessionAuthenticationConverter(
+            AuthSessionRepository sessions, RolePermissionService permissions, Clock clock) {
         this.sessions = sessions;
+        this.permissions = permissions;
         this.clock = clock;
     }
 
@@ -46,7 +49,7 @@ public class SessionAuthenticationConverter implements Converter<Jwt, AbstractAu
             throw invalidSession();
         }
         return new JwtAuthenticationToken(
-                jwt, RoleAuthorities.from(session.getUser().getRoles()), userId.toString());
+                jwt, RoleAuthorities.from(session.getUser().getRoles(), permissions::permissionsOf), userId.toString());
     }
 
     private InvalidBearerTokenException invalidSession() {

@@ -34,6 +34,7 @@ import com.fivebros.backend.config.JwtProperties;
 import com.fivebros.backend.security.AccountPrincipal;
 import com.fivebros.backend.security.Permission;
 import com.fivebros.backend.security.Role;
+import com.fivebros.backend.security.RolePermissionService;
 import com.fivebros.backend.settings.SystemSettingsService;
 
 @Service
@@ -49,6 +50,7 @@ public class AuthService {
     private final JwtProperties properties;
     private final SystemSettingsService settings;
     private final PasswordEncoder passwords;
+    private final RolePermissionService rolePermissions;
     private final AuditService audit;
     private final Clock clock;
 
@@ -63,6 +65,7 @@ public class AuthService {
             JwtProperties properties,
             SystemSettingsService settings,
             PasswordEncoder passwords,
+            RolePermissionService rolePermissions,
             AuditService audit,
             Clock clock) {
         this.authenticationManager = authenticationManager;
@@ -75,6 +78,7 @@ public class AuthService {
         this.properties = properties;
         this.settings = settings;
         this.passwords = passwords;
+        this.rolePermissions = rolePermissions;
         this.audit = audit;
         this.clock = clock;
     }
@@ -200,7 +204,10 @@ public class AuthService {
         Role role = user.getRoles().iterator().next();
         return new PermissionsResponse(
                 role,
-                role.permissions().stream().map(Permission::authority).sorted().toList());
+                rolePermissions.permissionsOf(role).stream()
+                        .map(Permission::authority)
+                        .sorted()
+                        .toList());
     }
 
     @Transactional
