@@ -14,6 +14,9 @@ public final class AuditCodes {
         private Entity() {}
 
         public static final String ACCOUNT = "USER_ACCOUNT";
+        /** Quyền của một vai trò; entityKey là mã vai trò. */
+        public static final String ROLE = "ROLE";
+
         public static final String CUSTOMER_PROFILE = "CUSTOMER_PROFILE";
         public static final String FARM = "FARM"; // Historical audit events retain their original entity code.
         public static final String FIELD = "FIELD";

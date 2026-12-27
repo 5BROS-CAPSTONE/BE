@@ -53,6 +53,9 @@ Nó là lưới an toàn, không thay cho việc tự chạy `verify` ở trên.
   Hành động dùng `read`, `create`, `update`; việc có người duyệt riêng mới đặt tên riêng, ví dụ `user:assign-roles`.
   Thêm vào `Permission.java`, gán trong `Role.java`, chặn ở controller bằng `@PreAuthorize`. FE thêm cùng tên trong
   `src/auth/model.ts`.
+- **Quyền chỉnh được** (AUTH-11): quyền trong `Role.java` là mặc định, Admin thêm bớt được lúc chạy. Lấy quyền của vai
+  trò qua `RolePermissionService.permissionsOf`, đừng gọi thẳng `Role.permissions()`. Permission mới mà chỉ một vai trò
+  được giữ thì khai báo thêm trong `PermissionRules`.
 - **Quyền theo dữ liệu** (AUTH-03): API trên phiếu và lượt bay phải gọi `TicketAccessService` trong service, ngoài
   permission của vai trò.
 - **Nhật ký** (AUTH-05): mọi thao tác ghi gọi `AuditService.record` trong cùng transaction; việc thuộc một phiếu thì gọi
