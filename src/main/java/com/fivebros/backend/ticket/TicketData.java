@@ -45,6 +45,29 @@ class TicketData {
         this.json = json;
     }
 
+    record CustomerOption(UUID id, String name, String phoneSuffix) {}
+
+    List<CustomerOption> customers(String phone, UUID id) {
+        return db.query(
+                """
+                SELECT u.id, COALESCE(NULLIF(trim(c.display_name), ''), u.full_name),
+                       CASE WHEN length(regexp_replace(c.phone, '[^0-9]', '', 'g')) >= 9
+                            THEN right(regexp_replace(c.phone, '[^0-9]', '', 'g'), 4) END
+                FROM public.user_accounts u
+                JOIN public.user_roles r ON r.user_id = u.id AND r.role = 'CUSTOMER'
+                LEFT JOIN public.customer_profiles c ON c.user_id = u.id
+                WHERE u.status = 'ACTIVE'
+                  AND (CAST(? AS uuid) IS NULL OR u.id = ?)
+                  AND (? = '' OR regexp_replace(c.phone, '[^0-9]', '', 'g') = ?)
+                ORDER BY 2, u.id
+                """,
+                (rs, row) -> new CustomerOption(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)),
+                id,
+                id,
+                phone,
+                phone);
+    }
+
     void ensureCustomerProfile(UUID customer) {
         db.update("""
                 INSERT INTO public.customer_profiles (user_id, display_name, created_at)
@@ -309,7 +332,8 @@ class TicketData {
     int documentCount(UUID ticket, UUID customer) {
         return db.queryForObject("""
                 SELECT count(*) FROM public.ticket_attachments a JOIN public.ticket_messages m ON m.id = a.message_id
-                WHERE m.ticket_id = ? AND m.author_id = ?
+                WHERE m.ticket_id = ? AND (m.author_id = ? OR m.author_id = (
+                    SELECT created_by FROM public.tickets WHERE id = m.ticket_id AND ticket_type = 'FIELD_REQUEST'))
                   AND a.mime_type IN ('application/pdf', 'image/jpeg', 'image/png')
                   AND a.size_bytes > 0
                   AND NOT EXISTS (
@@ -513,12 +537,20 @@ class TicketData {
                 customer);
     }
 
-    void addAttachment(UUID ticket, UUID actor, Attachment attachment, String mediaType, String storageKey) {
+    void addAttachment(
+            UUID ticket, UUID actor, boolean owner, Attachment attachment, String mediaType, String storageKey) {
         UUID message = UUID.randomUUID();
-        db.update("""
+        db.update(
+                """
                 INSERT INTO public.ticket_messages (id, ticket_id, author_id, author_kind, visibility, body, created_at)
-                VALUES (?, ?, ?, 'CUSTOMER', 'CUSTOMER_VISIBLE', ?, ?)
-                """, message, ticket, actor, attachment.fileName(), Timestamp.from(attachment.uploadedAt()));
+                VALUES (?, ?, ?, ?, 'CUSTOMER_VISIBLE', ?, ?)
+                """,
+                message,
+                ticket,
+                actor,
+                owner ? "CUSTOMER" : "INTERNAL",
+                attachment.fileName(),
+                Timestamp.from(attachment.uploadedAt()));
         db.update(
                 """
                 INSERT INTO public.ticket_attachments (id, message_id, storage_key, file_name, mime_type, size_bytes, uploaded_at)

@@ -19,7 +19,12 @@ record TicketFilter(Kind kind, Set<TicketStatus> statuses, boolean assignedToMe,
     Specification<Ticket> forActor(UUID actor, boolean customer, Set<UUID> handedTo) {
         return (ticket, query, where) -> {
             List<Predicate> all = new ArrayList<>();
-            if (customer) all.add(where.equal(ticket.get("customerId"), actor));
+            if (customer)
+                all.add(where.and(
+                        where.equal(ticket.get("customerId"), actor),
+                        where.or(
+                                where.equal(ticket.get("createdBy"), actor),
+                                where.isNotNull(ticket.get("submittedAt")))));
             else if (handedTo != null) {
                 Predicate holding = where.equal(ticket.get("currentAssigneeId"), actor);
                 all.add(
@@ -27,8 +32,9 @@ record TicketFilter(Kind kind, Set<TicketStatus> statuses, boolean assignedToMe,
                                 ? holding
                                 : where.or(holding, ticket.get("id").in(handedTo)));
             } else {
-                // Manager thấy mọi phiếu khách đã gửi; bản nháp, kể cả nháp đã hủy, là của riêng khách.
+                // Nháp chưa gửi chỉ hiện cho người lập.
                 all.add(where.or(
+                        where.equal(ticket.get("createdBy"), actor),
                         where.isNotNull(ticket.get("submittedAt")),
                         where.isNotNull(ticket.get("assignedManagerId")),
                         where.not(ticket.get("status").in(TicketStatus.DRAFT, TicketStatus.CANCELLED))));

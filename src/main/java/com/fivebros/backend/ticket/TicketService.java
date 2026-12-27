@@ -73,38 +73,72 @@ class TicketService {
 
     @Transactional
     public Summary createDraft(UUID customer, CreateDraft request) {
+        return createDraft(customer, customer, request);
+    }
+
+    @Transactional(readOnly = true)
+    public List<TicketData.CustomerOption> customers() {
+        return data.customers("", null);
+    }
+
+    @Transactional
+    public List<TicketData.CustomerOption> searchCustomers(UUID actor, String phone) {
+        var matches = data.customers(phone, null);
+        audit.record(
+                actor,
+                AuditCodes.Entity.ACCOUNT,
+                actor,
+                "CUSTOMER_LOOKUP",
+                null,
+                Map.of("matches", matches.size()),
+                null);
+        return matches;
+    }
+
+    @Transactional
+    public Summary createForCustomer(UUID actor, UUID customer, CreateDraft request) {
+        if (actor.equals(customer) || request.kind() != Kind.FIELD_REQUEST)
+            throw TicketRequirements.invalid("Select an active customer for a field ticket");
+        return createDraft(actor, customer, request);
+    }
+
+    private Summary createDraft(UUID actor, UUID customer, CreateDraft request) {
         if (request.requestId() != null) {
             Ticket existing = tickets.findById(request.requestId()).orElse(null);
             if (existing != null) {
-                if (!customer.equals(existing.createdBy)) throw duplicateRequest();
-                return describe(existing, customer);
+                if (!actor.equals(existing.createdBy)
+                        || !customer.equals(existing.customerId)
+                        || !request.kind().name().equals(existing.ticketType)) throw duplicateRequest();
+                return describe(existing, actor);
             }
         }
         Instant now = now();
+        if (!customer.equals(actor) && data.customers("", customer).isEmpty())
+            throw TicketRequirements.invalid("Select an active customer");
         data.ensureCustomerProfile(customer);
         Ticket ticket = new Ticket();
         ticket.id = request.requestId() == null ? UUID.randomUUID() : request.requestId();
         ticket.code = data.nextCode(request.kind());
         ticket.title = request.title().strip();
         ticket.ticketType = request.kind().name();
-        ticket.source = "CUSTOMER";
+        ticket.source = actor.equals(customer) ? "CUSTOMER" : "MANAGER";
         ticket.status = DRAFT;
         ticket.customerId = customer;
-        ticket.createdBy = customer;
-        ticket.currentAssigneeId = customer;
+        ticket.createdBy = actor;
+        ticket.currentAssigneeId = actor;
         ticket.createdAt = now;
-        touch(ticket, customer, now);
+        touch(ticket, actor, now);
         tickets.saveAndFlush(ticket);
         ObjectNode details = json.createObjectNode().put("code", ticket.code).put("toStatus", DRAFT.name());
-        data.event(ticket, customer, customer, "DRAFT_CREATED", null, details, now);
-        audit(ticket, customer, AuditCodes.Action.CREATE, null, snapshot(ticket), null);
-        return describe(ticket, customer);
+        data.event(ticket, actor, actor, "DRAFT_CREATED", null, details, now);
+        audit(ticket, actor, AuditCodes.Action.CREATE, null, snapshot(ticket), null);
+        return describe(ticket, actor);
     }
 
     @Transactional
-    public Summary saveDraft(UUID id, UUID customer, Draft request) {
-        Ticket ticket = locked(id, customer, request.version());
-        requireCustomer(ticket, customer);
+    public Summary saveDraft(UUID id, UUID actor, Draft request) {
+        Ticket ticket = locked(id, actor, request.version());
+        access.requireDraftAuthor(actor, ticket);
         boolean supplement = ticket.status == NEEDS_INFO && ticket.acceptedAt == null;
         if (ticket.status != DRAFT && !supplement) {
             throw conflict("Only drafts and requests for pre-acceptance information can be edited here");
@@ -123,13 +157,13 @@ class TicketService {
             requirements.saveDraft(ticket, request.mission(), now);
         }
         ticket.title = request.title().strip();
-        touch(ticket, customer, now);
+        touch(ticket, actor, now);
         tickets.flush();
-        // Manager đọc được nhật ký phiếu nhưng không được xem bản nháp, nên chỉ ghi phần nào đã lưu.
+        // Nhật ký chỉ ghi phần nào đã lưu, giữ riêng nội dung nháp của người lập.
         ObjectNode saved = snapshot(ticket);
         saved.put("savedField", request.field() != null).put("savedMission", request.mission() != null);
-        audit(ticket, customer, AuditCodes.Action.UPDATE, null, saved, null);
-        return describe(ticket, customer);
+        audit(ticket, actor, AuditCodes.Action.UPDATE, null, saved, null);
+        return describe(ticket, actor);
     }
 
     @Transactional(readOnly = true)
@@ -191,7 +225,8 @@ class TicketService {
         boolean submit = command.action() == Action.SUBMIT && command.requestId() != null;
         if (submit) {
             Ticket sent = tickets.lockById(id).orElseThrow(TicketAccessService::notFound);
-            access.requireOwner(actor, sent);
+            if (!actor.equals(sent.createdBy)) throw TicketAccessService.notFound();
+            access.requireView(actor, sent);
             // Khách bấm lại khi mạng chậm: phiếu đã gửi rồi nên trả kết quả cũ, không báo lỗi phiên bản.
             if (command.requestId().equals(sent.submitRequestId)) return describe(sent, actor);
         }
@@ -210,8 +245,11 @@ class TicketService {
         if (!handoff) requireNoPendingCancellation(ticket);
         switch (command.action()) {
             case SUBMIT -> {
-                requireCustomer(ticket, actor);
+                access.requireDraftAuthor(actor, ticket);
                 requireStatus(ticket, DRAFT);
+                if (!actor.equals(ticket.customerId)
+                        && data.customers("", ticket.customerId).isEmpty())
+                    throw TicketRequirements.invalid("The customer is no longer active");
                 validateSubmission(ticket);
                 if (isMission(ticket)) MissionSlot.requireUpcoming(missionDraft(ticket).requestedEndAt, now);
                 ticket.status = SUBMITTED;

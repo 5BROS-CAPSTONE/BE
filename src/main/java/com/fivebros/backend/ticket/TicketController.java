@@ -36,6 +36,31 @@ public class TicketController {
         return tickets.createDraft(actorId(actor), request);
     }
 
+    @GetMapping("/customers")
+    @PreAuthorize("hasRole('MANAGER')")
+    public List<TicketData.CustomerOption> customers() {
+        return tickets.customers();
+    }
+
+    public record Lookup(
+            @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Pattern(regexp = "[0-9]{9,15}")
+            String phone) {}
+
+    @PostMapping("/customers/search")
+    @PreAuthorize("hasRole('MANAGER')")
+    public List<TicketData.CustomerOption> searchCustomers(
+            @Valid @RequestBody Lookup request, JwtAuthenticationToken actor) {
+        return tickets.searchCustomers(actorId(actor), request.phone());
+    }
+
+    @PostMapping("/customers/{customerId}/field-drafts")
+    @ResponseStatus(HttpStatus.CREATED)
+    @PreAuthorize("hasRole('MANAGER')")
+    public Summary createForCustomer(
+            @PathVariable UUID customerId, @Valid @RequestBody CreateDraft request, JwtAuthenticationToken actor) {
+        return tickets.createForCustomer(actorId(actor), customerId, request);
+    }
+
     @GetMapping
     public PageResponse<Summary> list(
             JwtAuthenticationToken actor,
@@ -61,7 +86,7 @@ public class TicketController {
     }
 
     @PutMapping("/{id}/draft")
-    @PreAuthorize("hasRole('CUSTOMER')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'MANAGER')")
     public Summary saveDraft(@PathVariable UUID id, @Valid @RequestBody Draft request, JwtAuthenticationToken actor) {
         return tickets.saveDraft(id, actorId(actor), request);
     }
