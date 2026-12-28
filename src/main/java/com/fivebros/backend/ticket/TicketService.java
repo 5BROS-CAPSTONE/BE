@@ -27,6 +27,7 @@ import com.fivebros.backend.area.dto.PolygonGeometry;
 import com.fivebros.backend.audit.AuditCodes;
 import com.fivebros.backend.audit.AuditService;
 import com.fivebros.backend.common.error.ApiException;
+import com.fivebros.backend.common.error.HiddenResourceException;
 import com.fivebros.backend.planning.FleetPlanImpact;
 import com.fivebros.backend.security.Role;
 import com.fivebros.backend.ticket.dto.TicketDtos.*;
@@ -225,8 +226,9 @@ class TicketService {
         boolean submit = command.action() == Action.SUBMIT && command.requestId() != null;
         if (submit) {
             Ticket sent = tickets.lockById(id).orElseThrow(TicketAccessService::notFound);
-            if (!actor.equals(sent.createdBy)) throw TicketAccessService.notFound();
             access.requireView(actor, sent);
+            if (!actor.equals(sent.createdBy))
+                throw new HiddenResourceException(TicketAccessService.notFound(), "TICKET_ACCESS_DENIED");
             // Khách bấm lại khi mạng chậm: phiếu đã gửi rồi nên trả kết quả cũ, không báo lỗi phiên bản.
             if (command.requestId().equals(sent.submitRequestId)) return describe(sent, actor);
         }

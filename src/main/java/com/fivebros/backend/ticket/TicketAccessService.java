@@ -105,12 +105,22 @@ public class TicketAccessService {
         requireOwner(actorId, find(ticketId));
     }
 
-    void requireDraftAuthor(UUID actor, Ticket ticket) {
-        if (ticket.status == TicketStatus.DRAFT
+    private boolean managerDraft(UUID actor, Ticket ticket) {
+        return ticket.status == TicketStatus.DRAFT
                 && actor.equals(ticket.createdBy)
                 && "FIELD_REQUEST".equals(ticket.ticketType)
-                && roleOf(actor) == Role.MANAGER) return;
-        requireOwner(actor, ticket);
+                && roleOf(actor) == Role.MANAGER;
+    }
+
+    public boolean canUploadForCustomer(UUID ticketId, String subject) {
+        UUID actor = UUID.fromString(subject);
+        return tickets.findById(ticketId)
+                .filter(ticket -> managerDraft(actor, ticket))
+                .isPresent();
+    }
+
+    void requireDraftAuthor(UUID actor, Ticket ticket) {
+        if (!managerDraft(actor, ticket)) requireOwner(actor, ticket);
     }
 
     void requireOwner(UUID actorId, Ticket ticket) {

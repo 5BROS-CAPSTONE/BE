@@ -51,14 +51,16 @@ class TicketData {
         return db.query(
                 """
                 SELECT u.id, COALESCE(NULLIF(trim(c.display_name), ''), u.full_name),
-                       CASE WHEN length(regexp_replace(c.phone, '[^0-9]', '', 'g')) >= 9
-                            THEN right(regexp_replace(c.phone, '[^0-9]', '', 'g'), 4) END
+                       CASE WHEN length(phone.digits) >= 8 THEN right(phone.digits, 4) END
                 FROM public.user_accounts u
                 JOIN public.user_roles r ON r.user_id = u.id AND r.role = 'CUSTOMER'
                 LEFT JOIN public.customer_profiles c ON c.user_id = u.id
+                CROSS JOIN LATERAL (
+                    SELECT regexp_replace(c.phone, '[^0-9]', '', 'g') AS digits
+                ) phone
                 WHERE u.status = 'ACTIVE'
                   AND (CAST(? AS uuid) IS NULL OR u.id = ?)
-                  AND (? = '' OR regexp_replace(c.phone, '[^0-9]', '', 'g') = ?)
+                  AND (? = '' OR phone.digits = ?)
                 ORDER BY 2, u.id
                 """,
                 (rs, row) -> new CustomerOption(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3)),

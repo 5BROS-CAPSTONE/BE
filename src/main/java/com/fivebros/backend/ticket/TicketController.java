@@ -43,7 +43,7 @@ public class TicketController {
     }
 
     public record Lookup(
-            @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Pattern(regexp = "[0-9]{9,15}")
+            @jakarta.validation.constraints.NotNull @jakarta.validation.constraints.Pattern(regexp = "[0-9]{8,20}")
             String phone) {}
 
     @PostMapping("/customers/search")

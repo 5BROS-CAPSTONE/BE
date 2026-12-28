@@ -35,7 +35,8 @@ public class TicketAttachmentController {
 
     @PostMapping(consumes = {MediaType.APPLICATION_PDF_VALUE, MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE})
     @ResponseStatus(HttpStatus.CREATED)
-    @PreAuthorize("hasAnyRole('CUSTOMER','MANAGER')")
+    @PreAuthorize(
+            "hasRole('CUSTOMER') or (hasRole('MANAGER') and @ticketAccessService.canUploadForCustomer(#id, authentication.name))")
     public Attachment upload(
             @PathVariable UUID id,
             @RequestParam @PositiveOrZero long version,
@@ -74,7 +75,8 @@ public class TicketAttachmentController {
 
     @PostMapping("/{attachment}/remove")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    @PreAuthorize("hasAnyRole('CUSTOMER','MANAGER')")
+    @PreAuthorize(
+            "hasRole('CUSTOMER') or (hasRole('MANAGER') and @ticketAccessService.canUploadForCustomer(#id, authentication.name))")
     public void remove(
             @PathVariable UUID id,
             @PathVariable UUID attachment,
