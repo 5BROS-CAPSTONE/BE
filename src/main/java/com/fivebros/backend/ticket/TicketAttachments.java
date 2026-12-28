@@ -71,7 +71,7 @@ class TicketAttachments {
                 || fileName.contains("/")
                 || fileName.contains("\\")) throw invalid("The file name is invalid");
         DocumentType type = DocumentType.from(mediaType);
-        if (data.documentCount(id, actor) >= TicketData.DOCUMENT_LIMIT_COUNT) {
+        if (data.documentCount(id, ticket.customerId) >= TicketData.DOCUMENT_LIMIT_COUNT) {
             throw invalidDocument("Attach at most ten documents per request");
         }
         UUID attachmentId = UUID.randomUUID();
@@ -91,7 +91,7 @@ class TicketAttachments {
             throw unavailable(e);
         }
         var item = new Attachment(attachmentId, fileName, size, clock.instant(), false);
-        data.addAttachment(id, actor, item, type.mediaType.toString(), key);
+        data.addAttachment(id, actor, actor.equals(ticket.customerId), item, type.mediaType.toString(), key);
         data.event(
                 ticket,
                 actor,
@@ -156,8 +156,9 @@ class TicketAttachments {
 
     private Ticket forEdit(UUID id, UUID actor, long version) {
         Ticket ticket = tickets.locked(id, actor, version);
-        if (!actor.equals(ticket.currentAssigneeId)
-                || ticket.status != TicketStatus.DRAFT && ticket.status != TicketStatus.NEEDS_INFO) {
+        boolean draft = ticket.status == TicketStatus.DRAFT && actor.equals(ticket.createdBy);
+        boolean supplement = ticket.status == TicketStatus.NEEDS_INFO && actor.equals(ticket.customerId);
+        if (!actor.equals(ticket.currentAssigneeId) || !(draft || supplement)) {
             throw new ApiException(
                     HttpStatus.FORBIDDEN, "TICKET_ACCESS_DENIED", "The ticket is not open for customer evidence");
         }

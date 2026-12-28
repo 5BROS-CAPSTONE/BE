@@ -252,6 +252,9 @@ public class AreaService {
         validateCoordinates(request.referenceLatitude(), request.referenceLongitude(), "Reference point");
         BigDecimal declared = declaredArea(request.declaredArea(), request.areaUnit());
         boolean useDeclared = Boolean.TRUE.equals(request.useDeclaredArea());
+        if (request.boundary() != null && (useDeclared || declared != null))
+            throw badRequest("INVALID_BOUNDARY", "Choose a boundary or declared area");
+
         if (useDeclared && declared == null) throw badRequest("AREA_REQUIRED", "Supply a positive declared area");
         boolean areaChanged = declared != null
                 && (field.getAreaSource() == AreaSource.BOUNDARY && useDeclared
@@ -268,6 +271,7 @@ public class AreaService {
                 field.declareArea(declared);
             }
         }
+        boolean boundaryChanged = request.boundary() != null && replaceGeometry(field, request.boundary(), null, actor);
         if (request.address() != null) field.updateAddress(request.address());
         field.updateProfile(
                 request.name(),
@@ -277,7 +281,8 @@ public class AreaService {
                 actor,
                 clock.instant());
         fields.flush();
-        if (areaChanged || referenceChanged) invalidateField(id, false, "FIELD_GEOMETRY_CHANGED", actor);
+        if (areaChanged || referenceChanged || boundaryChanged)
+            invalidateField(id, false, "FIELD_GEOMETRY_CHANGED", actor);
         audit.record(actor, Entity.FIELD, id, Action.UPDATE, before, customerSnapshot(field), reason);
         return response(field);
     }

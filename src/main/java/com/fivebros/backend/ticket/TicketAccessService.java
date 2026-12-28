@@ -105,6 +105,24 @@ public class TicketAccessService {
         requireOwner(actorId, find(ticketId));
     }
 
+    private boolean managerDraft(UUID actor, Ticket ticket) {
+        return ticket.status == TicketStatus.DRAFT
+                && actor.equals(ticket.createdBy)
+                && "FIELD_REQUEST".equals(ticket.ticketType)
+                && roleOf(actor) == Role.MANAGER;
+    }
+
+    public boolean canUploadForCustomer(UUID ticketId, String subject) {
+        UUID actor = UUID.fromString(subject);
+        return tickets.findById(ticketId)
+                .filter(ticket -> managerDraft(actor, ticket))
+                .isPresent();
+    }
+
+    void requireDraftAuthor(UUID actor, Ticket ticket) {
+        if (!managerDraft(actor, ticket)) requireOwner(actor, ticket);
+    }
+
     void requireOwner(UUID actorId, Ticket ticket) {
         requireView(actorId, ticket);
         if (roleOf(actorId) != Role.CUSTOMER || !actorId.equals(ticket.customerId)) {
@@ -133,7 +151,8 @@ public class TicketAccessService {
 
     private boolean canView(Role role, UUID actorId, Ticket ticket) {
         return switch (role) {
-            case CUSTOMER -> actorId.equals(ticket.customerId);
+            case CUSTOMER ->
+                actorId.equals(ticket.customerId) && (!neverSent(ticket) || actorId.equals(ticket.createdBy));
             // Bản nháp là của riêng người tạo cho tới khi gửi.
             case ADMIN, MANAGER -> !neverSent(ticket) || actorId.equals(ticket.createdBy);
             case OPERATOR -> tickets.hasRecordAssignedTo(ticket.id, actorId);

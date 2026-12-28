@@ -2,6 +2,7 @@ package com.fivebros.backend.area.dto;
 
 import java.math.BigDecimal;
 
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Min;
@@ -28,4 +29,5 @@ public record UpdateFieldRequest(
         @NotNull @Min(0) Long version,
         @Size(max = 2000) String address,
         @Size(max = 2000) String reason,
-        Boolean useDeclaredArea) {}
+        Boolean useDeclaredArea,
+        @Valid PolygonGeometry boundary) {}
