@@ -311,6 +311,48 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
         assertThat(notified(managerId)).containsExactly("PROVIDE_INFORMATION");
     }
 
+    @Test
+    void staffSeeTheHistoryOnlyFromTheMomentTheCustomerSendsTheTicket() throws Exception {
+        JsonNode draft = setup("FIELD_REQUEST");
+        prepareField();
+        long v = version(saved(saveField(version(draft))));
+        upload(v, "%PDF-1.7\nExample\n%%EOF").andExpect(status().isCreated());
+        v = version(done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of()));
+        v = version(done(managerToken, v, "START_REVIEW", "UNDER_REVIEW", Map.of()));
+        v = version(done(managerToken, v, "REQUEST_INFORMATION", "NEEDS_INFO", Map.of("content", "Send the deed")));
+        upload(v, "%PDF-1.7\nSecond\n%%EOF").andExpect(status().isCreated());
+
+        var sent = java.util.List.of("SUBMIT", "START_REVIEW", "REQUEST_INFORMATION", "FIELD_DOCUMENT_UPLOADED");
+        var all = java.util.List.of(
+                "DRAFT_CREATED",
+                "FIELD_DOCUMENT_UPLOADED",
+                "SUBMIT",
+                "START_REVIEW",
+                "REQUEST_INFORMATION",
+                "FIELD_DOCUMENT_UPLOADED");
+        assertThat(history(managerToken)).isEqualTo(sent);
+        assertThat(history(customerToken)).isEqualTo(all);
+
+        v = version(done(customerToken, v, "PROVIDE_INFORMATION", "SUBMITTED", Map.of("content", "Sent")));
+        v = version(done(managerToken, v, "START_REVIEW", "UNDER_REVIEW", Map.of()));
+        v = version(done(managerToken, v, "ACCEPT", "IN_PROGRESS", Map.of()));
+        UserAccount expert = user("expert@s8.test", Role.EXPERT);
+        done(managerToken, v, "ASSIGN", "IN_PROGRESS", Map.of("recipientId", expert.getId(), "content", "Check it"));
+        assertThat(history(login(expert)))
+                .startsWith("SUBMIT", "START_REVIEW")
+                .endsWith("ASSIGN")
+                .doesNotContain("DRAFT_CREATED");
+
+        // Phiếu Manager lập thay khách: nháp là của nhân viên nên vẫn thấy.
+        db.update("UPDATE public.tickets SET created_by = ? WHERE id = ?", managerId, ticketId);
+        assertThat(history(managerToken)).startsWith("DRAFT_CREATED", "FIELD_DOCUMENT_UPLOADED", "SUBMIT");
+    }
+
+    private java.util.List<String> history(String token) throws Exception {
+        JsonNode events = saved(mvc.perform(get(path() + "/history").header("Authorization", bearer(token))));
+        return events.valueStream().map(event -> event.get("type").asString()).toList();
+    }
+
     private java.util.List<String> notified(UUID manager) {
         return db.queryForList(
                 "SELECT event_code FROM public.internal_notifications WHERE recipient_id = ? ORDER BY created_at",
