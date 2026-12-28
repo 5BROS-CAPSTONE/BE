@@ -59,6 +59,9 @@ Trong phạm vi ba chức năng này, Admin có `user:read`, `user:create`, `use
 `user:assign-roles`. Mọi người dùng đang hoạt động đã đăng nhập được xem hồ sơ bản thân, tự đổi mật khẩu và đăng xuất.
 Permission cho các module nhiệm vụ, drone, pin và DSS sẽ được bổ sung khi triển khai các module đó.
 
+Admin chỉnh được quyền của Manager, Expert, Operator và Technician qua `PUT /api/v1/roles/permissions` (AUTH-11).
+`Role.java` là quyền mặc định; bảng `role_permission_changes` lưu phần đã chỉnh; quyền nào bị khóa xem `PermissionRules`.
+
 ## Chạy dự án đã cấu hình trên máy hiện tại
 
 Yêu cầu Java 21. Mở terminal tại thư mục dự án:

@@ -31,7 +31,7 @@ public class FieldController {
     }
 
     @GetMapping("/fields")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:read')")
     public PageResponse<CustomerField> list(
             @RequestParam(required = false) UUID customerId,
             @RequestParam(required = false) Boolean active,
@@ -59,33 +59,33 @@ public class FieldController {
     }
 
     @GetMapping("/fields/{fieldId}/details")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:read')")
     public CustomerField details(@PathVariable UUID fieldId) {
         return areas.getCustomerField(fieldId, null);
     }
 
     @GetMapping("/fields/{fieldId}/deactivation-impact")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:read')")
     public DeactivationImpact deactivationImpact(@PathVariable UUID fieldId) {
         return areas.previewDeactivation(fieldId);
     }
 
     @PostMapping("/fields")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:create')")
     @ResponseStatus(HttpStatus.CREATED)
     public CustomerField create(@Valid @RequestBody CreateCustomerField request, @AuthenticationPrincipal Jwt jwt) {
         return areas.createCustomerField(UUID.fromString(jwt.getSubject()), request);
     }
 
     @PostMapping("/fields/{fieldId}/deactivate")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:update')")
     public CustomerField deactivate(
             @PathVariable UUID fieldId, @Valid @RequestBody DeactivateField request, @AuthenticationPrincipal Jwt jwt) {
         return areas.deactivateField(UUID.fromString(jwt.getSubject()), fieldId, request);
     }
 
     @GetMapping("/fields/{fieldId}")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:read')")
     @Operation(
             summary = "Get field geometry, effective area and audit details",
             description =
@@ -96,7 +96,7 @@ public class FieldController {
     }
 
     @PutMapping("/fields/{fieldId}")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:update')")
     @Operation(
             summary = "Update field profile and manual area",
             description = "Requires the current version. "
@@ -123,7 +123,7 @@ public class FieldController {
     }
 
     @PutMapping("/fields/{fieldId}/boundary")
-    @PreAuthorize("hasRole('MANAGER')")
+    @PreAuthorize("hasRole('MANAGER') and hasAuthority('area:update')")
     @Operation(
             summary = "Replace field boundary and recalculate measurements",
             description = "Requires version. "

@@ -15,7 +15,8 @@ public record AccountPrincipal(UUID id, String email, String passwordHash, Set<R
 
     @Override
     public Collection<? extends GrantedAuthority> getAuthorities() {
-        return RoleAuthorities.from(roles);
+        // Chỉ dùng lúc kiểm tra mật khẩu; quyền của từng lời gọi do SessionAuthenticationConverter lấy.
+        return RoleAuthorities.from(roles, role -> Set.of());
     }
 
     @Override
