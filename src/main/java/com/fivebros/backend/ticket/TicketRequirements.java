@@ -25,7 +25,7 @@ import com.fivebros.backend.ticket.dto.TicketDtos.Revision;
 @Component
 class TicketRequirements {
     private static final List<RequiredField> AMOUNTS =
-            List.of(RequiredField.SPRAY_VOLUME, RequiredField.FERTILIZER_MASS);
+            List.of(RequiredField.SPRAY_VOLUME, RequiredField.WATER_VOLUME, RequiredField.FERTILIZER_MASS);
 
     private final TicketData data;
     private final TicketRevisionRepository revisions;

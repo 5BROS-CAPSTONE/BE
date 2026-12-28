@@ -127,6 +127,22 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
+    void wateringTypeNeedsAWaterVolumeAboveZero() throws Exception {
+        db.update(
+                "UPDATE public.mission_types SET required_field_schema = '{\"required\":[\"waterVolumeL\"]}' WHERE id = ?",
+                missionType);
+        Map<String, Object> watering = mission(MissionSlot.MORNING, day, null);
+        refused(watering, "INVALID_TICKET_REQUIREMENTS");
+        for (Object amount : new Object[] {0, -5, "10"}) {
+            watering.put("parameters", Map.of("waterVolumeL", amount));
+            refused(watering, "INVALID_TICKET_REQUIREMENTS");
+        }
+        watering.put("parameters", Map.of("waterVolumeL", 200));
+        save(watering);
+        act(customerToken, "SUBMIT", Map.of());
+    }
+
+    @Test
     void aTicketKeepsItsDayWhileWaitingButCannotMoveToAPastOne() throws Exception {
         save(mission(MissionSlot.MORNING, day, 10));
         act(customerToken, "SUBMIT", Map.of());
