@@ -119,6 +119,16 @@ class TicketData {
                 """, ticket, actor, request.toString());
     }
 
+    /** Người gần nhất chuyển phiếu cho khách: yêu cầu bổ sung, đề xuất thay đổi hoặc gửi kết quả. */
+    Optional<UUID> lastSentToCustomerBy(UUID ticket) {
+        return db.queryForList("""
+                SELECT actor_id FROM public.ticket_events
+                WHERE ticket_id = ? AND event_type IN ('REQUEST_INFORMATION', 'PROPOSE_CHANGE', 'RESOLVE')
+                  AND actor_id IS NOT NULL
+                ORDER BY occurred_at DESC LIMIT 1
+                """, UUID.class, ticket).stream().findFirst();
+    }
+
     /** Lấy một lần cho cả trang, để danh sách không phải hỏi database theo từng phiếu. */
     Map<UUID, Labels> labels(Collection<UUID> ids, boolean customer) {
         if (ids.isEmpty()) return Map.of();

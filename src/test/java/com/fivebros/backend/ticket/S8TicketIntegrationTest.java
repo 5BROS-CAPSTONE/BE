@@ -267,7 +267,7 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
-    void handedOverTicketIsProcessedByTheNewManagerAndCustomerRepliesReturnToTheAcceptingOne() throws Exception {
+    void handedOverTicketIsProcessedByTheNewManagerWhoAlsoReceivesTheCustomersReply() throws Exception {
         JsonNode draft = setup("FIELD_REQUEST");
         prepareField();
         long v = version(saved(saveField(version(draft))));
@@ -307,8 +307,14 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
         v = version(done(colleagueToken, v, "REQUEST_INFORMATION", "NEEDS_INFO", question));
         JsonNode answered =
                 done(customerToken, v, "PROVIDE_INFORMATION", "IN_PROGRESS", Map.of("content", "The north gate"));
+        // Khách vẫn chỉ thấy Manager phụ trách; phía nhân viên thì phiếu về người vừa hỏi khách.
         assertThat(answered.get("currentAssigneeId").asString()).isEqualTo(managerId.toString());
-        assertThat(notified(managerId)).containsExactly("PROVIDE_INFORMATION");
+        mvc.perform(get(path()).header("Authorization", bearer(managerToken)))
+                .andExpect(jsonPath("$.ticket.currentAssigneeId")
+                        .value(colleague.getId().toString()))
+                .andExpect(jsonPath("$.ticket.assignedManagerId").value(managerId.toString()));
+        assertThat(notified(colleague.getId())).containsExactlyInAnyOrder("ASSIGN", "PROVIDE_INFORMATION");
+        assertThat(notified(managerId)).isEmpty();
     }
 
     @Test

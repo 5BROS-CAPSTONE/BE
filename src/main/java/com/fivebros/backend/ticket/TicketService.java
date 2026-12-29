@@ -280,7 +280,7 @@ class TicketService {
                     validateSubmission(ticket);
                     event.set("submitted", submittedContent(ticket));
                 }
-                returnToManager(ticket, ticket.acceptedAt == null ? SUBMITTED : IN_PROGRESS);
+                returnToLastProcessor(ticket, ticket.acceptedAt == null ? SUBMITTED : IN_PROGRESS);
             }
             case ACCEPT -> accept(ticket, actor, now);
             case REJECT -> {
@@ -310,7 +310,7 @@ class TicketService {
                 requireCustomer(ticket, actor);
                 requireStatus(ticket, RESOLVED);
                 requireText(command.reason(), "Explain what must be done again");
-                returnToManager(ticket, RE_OPEN);
+                returnToLastProcessor(ticket, RE_OPEN);
             }
             case START_REWORK -> {
                 access.requireProcess(actor, ticket);
@@ -550,7 +550,7 @@ class TicketService {
         revision.customerResponse = command.action().name();
         revision.respondedAt = now;
         event.put("revisionNo", revision.revisionNo);
-        returnToManager(ticket, IN_PROGRESS);
+        returnToLastProcessor(ticket, IN_PROGRESS);
     }
 
     private void resolve(Ticket ticket, UUID actor, Command command, Instant now) {
@@ -672,6 +672,17 @@ class TicketService {
         if (ticket.customerId == null) throw conflict("The ticket has no customer to receive it");
         ticket.currentAssigneeId = ticket.customerId;
         ticket.status = status;
+    }
+
+    /**
+     * Khách trả lời xong thì phiếu về người vừa chuyển nó cho khách, không phải Manager phụ trách. Người đó không còn là
+     * Manager đang hoạt động thì về Manager phụ trách, để phiếu không kẹt.
+     */
+    private void returnToLastProcessor(Ticket ticket, TicketStatus status) {
+        returnToManager(ticket, status);
+        data.lastSentToCustomerBy(ticket.id)
+                .filter(access::isActiveManager)
+                .ifPresent(manager -> ticket.currentAssigneeId = manager);
     }
 
     private static void returnToManager(Ticket ticket, TicketStatus status) {
