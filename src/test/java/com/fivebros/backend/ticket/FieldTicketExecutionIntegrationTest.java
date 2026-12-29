@@ -1,7 +1,6 @@
 package com.fivebros.backend.ticket;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -60,34 +59,40 @@ class FieldTicketExecutionIntegrationTest extends ApiIntegrationTest {
         UUID add = acceptedTicket(manager, customer, "ADD", null, "Rice", 15000);
         execute(add, otherToken, Map.of("version", 0)).andExpect(status().isForbidden());
         execute(add, customerToken, Map.of("version", 0)).andExpect(status().isForbidden());
-        action(
-                        add,
-                        managerToken,
-                        Map.of("version", 0, "action", "RESOLVE", "content", "Added field", "outcome", "COMPLETED"))
-                .andExpect(status().isConflict());
-        var created = read(execute(add, managerToken, Map.of("version", 0))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.field.customerId").value(customer.toString()))
-                .andExpect(jsonPath("$.ticketVersion").value(1))
-                .andReturn()
-                .getResponse()
-                .getContentAsString());
-        UUID field = UUID.fromString(created.get("field").get("field").get("id").asString());
-        assertThat(db.queryForObject(
-                        "SELECT created_field_id FROM field_requests WHERE ticket_id = ?", UUID.class, add))
-                .isEqualTo(field);
-        assertThat(db.queryForObject("SELECT status FROM tickets WHERE id = ?", String.class, add))
-                .isEqualTo("IN_PROGRESS");
-        mvc.perform(get("/api/v1/tickets/" + add + "/history").header("Authorization", customerToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$").isEmpty());
-        execute(add, managerToken, Map.of("version", 1)).andExpect(status().isConflict());
-        action(
-                        add,
-                        managerToken,
-                        Map.of("version", 1, "action", "RESOLVE", "content", "Added field", "outcome", "COMPLETED"))
+        execute(add, managerToken, Map.of("version", 0)).andExpect(status().isConflict());
+        var completed = Map.of("version", 0, "action", "RESOLVE", "content", "Rice", "outcome", "COMPLETED");
+        action(add, managerToken, completed)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("RESOLVED"));
+        assertThat(createdField(add)).isNull();
+        action(add, managerToken, Map.of("version", 1, "action", "CLOSE")).andExpect(status().isForbidden());
+        action(add, customerToken, Map.of("version", 1, "action", "REOPEN", "reason", "Change name"))
+                .andExpect(status().isOk());
+        assertThat(createdField(add)).isNull();
+        action(add, managerToken, Map.of("version", 2, "action", "START_REWORK"))
+                .andExpect(status().isOk());
+        var revision = Map.of(
+                "version",
+                3,
+                "field",
+                Map.of("action", "ADD", "name", "Rice revised", "address", "Field address", "declaredAreaM2", 15000));
+        send(add, "/field-proposal", otherToken, revision).andExpect(status().isForbidden());
+        send(add, "/field-proposal", managerToken, revision).andExpect(status().isOk());
+        assertThat(createdField(add)).isNull();
+        action(
+                        add,
+                        managerToken,
+                        Map.of("version", 4, "action", "RESOLVE", "content", "Revised", "outcome", "COMPLETED"))
+                .andExpect(status().isOk());
+        assertThat(createdField(add)).isNull();
+        var close = Map.of("version", 5, "action", "CLOSE");
+        action(add, customerToken, close)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CLOSED"));
+        UUID field = createdField(add);
+        assertThat(field).isNotNull();
+        action(add, customerToken, close).andExpect(status().isConflict());
+        assertThat(createdField(add)).isEqualTo(field);
 
         UUID edit = acceptedTicket(manager, customer, "UPDATE", field, "Rice updated", null);
         execute(edit, managerToken, Map.of("version", 0, "fieldVersion", 9)).andExpect(status().isConflict());
@@ -104,6 +109,10 @@ class FieldTicketExecutionIntegrationTest extends ApiIntegrationTest {
                 WHERE ticket_id IN (?, ?, ?) AND entity_type = 'FIELD' AND entity_key = ?
                 """, String.class, add, edit, deactivate, field.toString()))
                 .containsExactlyInAnyOrder("CREATE", "UPDATE", "DEACTIVATE_FIELD");
+    }
+
+    private UUID createdField(UUID ticket) {
+        return db.queryForObject("SELECT created_field_id FROM field_requests WHERE ticket_id = ?", UUID.class, ticket);
     }
 
     private UUID acceptedTicket(UUID manager, UUID customer, String action, UUID field, String name, Integer area) {

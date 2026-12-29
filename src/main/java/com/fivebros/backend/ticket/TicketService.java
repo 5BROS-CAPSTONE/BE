@@ -301,6 +301,13 @@ class TicketService {
             case CLOSE -> {
                 requireCustomer(ticket, actor);
                 requireStatus(ticket, RESOLVED);
+                if (!isMission(ticket) && Outcome.COMPLETED.name().equals(ticket.resolutionOutcome)) {
+                    FieldView proposal = fieldRequest(ticket);
+                    if (pendingAddition(proposal)) {
+                        CustomerField created = createApprovedField(ticket, actor, proposal);
+                        event.put("fieldId", created.field().id().toString());
+                    }
+                }
                 ticket.status = CLOSED;
                 ticket.closedAt = now;
                 ticket.closedBy = actor;
@@ -353,6 +360,60 @@ class TicketService {
         return describe(ticket, actor);
     }
 
+    private FieldView fieldRequest(Ticket ticket) {
+        return data.field(ticket.id).orElseThrow(() -> invalid("Field request details are required"));
+    }
+
+    private static boolean pendingAddition(FieldView field) {
+        return field.action() == FieldAction.ADD && field.createdFieldId() == null;
+    }
+
+    private static void checkAddition(FieldView field) {
+        if (field.name() == null
+                || field.name().isBlank()
+                || field.name().strip().length() > 160
+                || field.address() == null
+                || field.address().isBlank()
+                || (field.boundary() == null && field.areaM2() == null)) {
+            throw invalid("Enter a field name up to 160 characters, address and boundary or declared area");
+        }
+    }
+
+    @Transactional
+    public Summary saveFieldProposal(UUID id, UUID actor, SaveFieldProposal request) {
+        Ticket ticket = locked(id, actor, request.version());
+        requireKind(ticket, Kind.FIELD_REQUEST);
+        access.requireProcess(actor, ticket);
+        requireStatus(ticket, IN_PROGRESS);
+        requireNoPendingCancellation(ticket);
+        FieldView previous = fieldRequest(ticket);
+        if (!pendingAddition(previous) || request.field().action() != FieldAction.ADD || ticket.acceptedAt == null) {
+            throw conflict("An accepted request for a new field is required");
+        }
+        ObjectNode before = snapshot(ticket);
+        requirements.saveField(ticket, request.field());
+        FieldView updated = fieldRequest(ticket);
+        checkAddition(updated);
+        Instant now = now();
+        touch(ticket, actor, now);
+        tickets.flush();
+        ObjectNode changes = json.createObjectNode();
+        changes.set("previous", json.valueToTree(previous));
+        changes.set("proposal", json.valueToTree(updated));
+        data.event(ticket, actor, null, "FIELD_PROPOSAL_SAVED", null, changes, now, false);
+        audit(ticket, actor, "FIELD_PROPOSAL_SAVED", before, snapshot(ticket), null);
+        return describe(ticket, actor);
+    }
+
+    private CustomerField createApprovedField(Ticket ticket, UUID actor, FieldView proposal) {
+        var boundary =
+                proposal.boundary() == null ? null : json.treeToValue(proposal.boundary(), PolygonGeometry.class);
+        CustomerField created = areas.createFromTicket(
+                actor, ticket.id, ticket.customerId, proposal.name(), proposal.address(), boundary, proposal.areaM2());
+        data.linkCreatedField(ticket.id, created.field().id());
+        return created;
+    }
+
     @Transactional
     public FieldExecution executeField(UUID id, UUID actor, ExecuteField request) {
         Ticket ticket = locked(id, actor, request.version());
@@ -363,6 +424,7 @@ class TicketService {
             throw conflict("Accept the customer's field ticket first");
         FieldView proposal = data.field(id).orElseThrow(() -> invalid("Field request details are required"));
         if (proposal.action() == null) throw invalid("A field action is required");
+        if (pendingAddition(proposal)) throw conflict("The customer must approve the result before creating the field");
         long cycle = data.fieldExecutionCycle(id);
         if (data.fieldExecuted(id, cycle)) throw conflict("Field work has already been executed for this resolution");
         CustomerField affected = executeFieldProposal(ticket, actor, request.fieldVersion(), proposal, cycle);
@@ -390,28 +452,16 @@ class TicketService {
         var boundary =
                 proposal.boundary() == null ? null : json.treeToValue(proposal.boundary(), PolygonGeometry.class);
         if (proposal.action() == FieldAction.ADD) {
-            if (proposal.createdFieldId() != null) {
-                return areas.updateFromTicket(
-                        actor,
-                        ticket.id,
-                        ticket.customerId,
-                        proposal.createdFieldId(),
-                        fieldVersion,
-                        proposal.name(),
-                        proposal.address(),
-                        boundary,
-                        proposal.areaM2());
-            }
-            CustomerField created = areas.createFromTicket(
+            return areas.updateFromTicket(
                     actor,
                     ticket.id,
                     ticket.customerId,
+                    proposal.createdFieldId(),
+                    fieldVersion,
                     proposal.name(),
                     proposal.address(),
                     boundary,
                     proposal.areaM2());
-            data.linkCreatedField(ticket.id, created.field().id());
-            return created;
         }
         UUID field = proposal.targetFieldId();
         if (field == null) throw invalid("A target field is required");
@@ -558,10 +608,13 @@ class TicketService {
         requireStatus(ticket, IN_PROGRESS);
         requireText(command.content(), "Enter the result to share with the customer");
         if (command.outcome() == null) throw invalid("A resolution outcome is required");
-        if (!isMission(ticket)
-                && command.outcome() == Outcome.COMPLETED
-                && !data.fieldExecuted(ticket.id, data.fieldExecutionCycle(ticket.id))) {
-            throw conflict("Execute the field work before resolving the ticket as completed");
+        if (!isMission(ticket) && command.outcome() == Outcome.COMPLETED) {
+            FieldView proposal = fieldRequest(ticket);
+            if (pendingAddition(proposal)) {
+                checkAddition(proposal);
+            } else if (!data.fieldExecuted(ticket.id, data.fieldExecutionCycle(ticket.id))) {
+                throw conflict("Execute the field work before resolving the ticket as completed");
+            }
         }
         if (command.outcome() != Outcome.COMPLETED) requireText(command.reason(), "Explain why work is ending");
         if (isMission(ticket) && data.hasUnfinishedFlight(ticket.id)) {

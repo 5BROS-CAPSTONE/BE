@@ -100,6 +100,10 @@ public final class TicketDtos {
             UUID createdFieldId,
             String deactivationReason) {}
 
+    public record SaveFieldProposal(
+            @NotNull @PositiveOrZero Long version,
+            @NotNull @Valid FieldInput field) {}
+
     public record ExecuteField(
             @NotNull @PositiveOrZero Long version,
             @PositiveOrZero Long fieldVersion) {}
