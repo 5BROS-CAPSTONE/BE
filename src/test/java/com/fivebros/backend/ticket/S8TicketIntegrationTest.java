@@ -354,6 +354,24 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
         assertThat(history(managerToken)).startsWith("DRAFT_CREATED", "FIELD_DOCUMENT_UPLOADED", "SUBMIT");
     }
 
+    @Test
+    void ticketSentWithoutSavingADraftShowsNoDraftInItsHistory() throws Exception {
+        JsonNode draft = setup("FIELD_REQUEST");
+        prepareField();
+        long v = version(saved(saveField(version(draft))));
+        upload(v, "%PDF-1.7\nExample\n%%EOF").andExpect(status().isCreated());
+        assertThat(history(customerToken)).containsExactly("DRAFT_CREATED", "FIELD_DOCUMENT_UPLOADED");
+
+        // Gửi thẳng: mã lúc tạo (cũng là id phiếu) được dùng lại lúc gửi.
+        done(customerToken, v, "SUBMIT", "SUBMITTED", Map.of("requestId", ticketId));
+        assertThat(history(customerToken)).containsExactly("FIELD_DOCUMENT_UPLOADED", "SUBMIT");
+        assertThat(history(managerToken)).containsExactly("SUBMIT");
+
+        // Đã lưu nháp rồi mới gửi: mã lúc gửi là mã khác nên vẫn thấy bản nháp.
+        db.update("UPDATE public.tickets SET submit_request_id = ? WHERE id = ?", UUID.randomUUID(), ticketId);
+        assertThat(history(customerToken)).containsExactly("DRAFT_CREATED", "FIELD_DOCUMENT_UPLOADED", "SUBMIT");
+    }
+
     private java.util.List<String> history(String token) throws Exception {
         JsonNode events = saved(mvc.perform(get(path() + "/history").header("Authorization", bearer(token))));
         return events.valueStream().map(event -> event.get("type").asString()).toList();
