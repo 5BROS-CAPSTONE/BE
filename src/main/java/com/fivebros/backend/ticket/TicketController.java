@@ -96,6 +96,13 @@ public class TicketController {
         return tickets.act(id, actorId(actor), command);
     }
 
+    @PostMapping("/{id}/field-proposal")
+    @PreAuthorize("hasRole('MANAGER')")
+    public Summary saveFieldProposal(
+            @PathVariable UUID id, @Valid @RequestBody SaveFieldProposal request, JwtAuthenticationToken actor) {
+        return tickets.saveFieldProposal(id, actorId(actor), request);
+    }
+
     @PostMapping("/{id}/field-execution")
     @PreAuthorize("hasRole('MANAGER')")
     public FieldExecution executeField(
