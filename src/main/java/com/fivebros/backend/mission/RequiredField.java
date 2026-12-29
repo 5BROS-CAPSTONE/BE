@@ -13,12 +13,14 @@ public enum RequiredField {
     TIME_WINDOW("timeWindow"),
     MATERIAL("material"),
     NOTE("note"),
-    /** Mục đích của Phun, Bón; mục tiêu của Khảo sát. */
+    /** Mục đích của Phun, Tưới; mục tiêu của Khảo sát. */
     PURPOSE("purpose"),
     /** Kết quả khách muốn nhận sau khi khảo sát. */
     EXPECTED_OUTPUT("expectedOutput"),
     /** Tổng dung dịch phun, lít. */
     SPRAY_VOLUME("sprayVolumeL"),
+    /** Tổng lượng nước tưới, lít. */
+    WATER_VOLUME("waterVolumeL"),
     /** Tổng khối lượng phân, kg. */
     FERTILIZER_MASS("fertilizerMassKg");
 

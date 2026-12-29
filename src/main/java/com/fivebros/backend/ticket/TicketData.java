@@ -119,6 +119,16 @@ class TicketData {
                 """, ticket, actor, request.toString());
     }
 
+    /** Người gần nhất chuyển phiếu cho khách: yêu cầu bổ sung, đề xuất thay đổi hoặc gửi kết quả. */
+    Optional<UUID> lastSentToCustomerBy(UUID ticket) {
+        return db.queryForList("""
+                SELECT actor_id FROM public.ticket_events
+                WHERE ticket_id = ? AND event_type IN ('REQUEST_INFORMATION', 'PROPOSE_CHANGE', 'RESOLVE')
+                  AND actor_id IS NOT NULL
+                ORDER BY occurred_at DESC LIMIT 1
+                """, UUID.class, ticket).stream().findFirst();
+    }
+
     /** Lấy một lần cho cả trang, để danh sách không phải hỏi database theo từng phiếu. */
     Map<UUID, Labels> labels(Collection<UUID> ids, boolean customer) {
         if (ids.isEmpty()) return Map.of();
@@ -430,18 +440,24 @@ class TicketData {
         return id;
     }
 
-    /** Việc giao phiếu giữa nhân viên luôn là nội bộ, kể cả dòng ghi trước khi có luật này. */
+    /**
+     * Việc giao phiếu giữa nhân viên luôn là nội bộ, kể cả dòng ghi trước khi có luật này.
+     * Ngược lại, nhân viên chỉ thấy phiếu của khách từ lúc khách gửi, không thấy các bước lúc còn nháp.
+     */
     List<Event> events(UUID ticket, boolean customer) {
         return db.query(
                 """
                 SELECT e.id, e.event_type, e.actor_id, COALESCE(ac.display_name, a.full_name),
                        e.recipient_id, COALESCE(rc.display_name, r.full_name), e.occurred_at, e.reason, e.payload::text
                 FROM public.ticket_events e
+                JOIN public.tickets t ON t.id = e.ticket_id
                 LEFT JOIN public.user_accounts a ON a.id = e.actor_id
                 LEFT JOIN public.customer_profiles ac ON ac.user_id = e.actor_id
                 LEFT JOIN public.user_accounts r ON r.id = e.recipient_id
                 LEFT JOIN public.customer_profiles rc ON rc.user_id = e.recipient_id
                 WHERE e.ticket_id = ? AND (NOT ? OR e.customer_visible AND e.event_type <> 'ASSIGN')
+                  AND (? OR t.created_by IS DISTINCT FROM t.customer_id
+                       OR e.event_type <> 'DRAFT_CREATED' AND e.occurred_at >= t.submitted_at)
                 ORDER BY e.occurred_at, e.id
                 """,
                 (rs, row) -> new Event(
@@ -455,6 +471,7 @@ class TicketData {
                         rs.getString(8),
                         rs.getString(9) == null ? null : json.readTree(rs.getString(9))),
                 ticket,
+                customer,
                 customer);
     }
 

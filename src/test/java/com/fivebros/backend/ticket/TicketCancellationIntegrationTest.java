@@ -439,6 +439,93 @@ class TicketCancellationIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
+    void everyCustomerReplyReturnsToWhoeverSentTheTicketToTheCustomer() throws Exception {
+        UserAccount second = user("second", Role.MANAGER);
+        String secondToken = login(second);
+        JsonNode ticket = act(managerToken, accepted(), "ASSIGN", Map.of("recipientId", second.getId()));
+
+        ticket = act(secondToken, ticket, "REQUEST_INFORMATION", Map.of("content", "Which gate?"));
+        ticket = act(customerToken, ticket, "PROVIDE_INFORMATION", Map.of("content", "North"));
+        assertProcessor(ticket, second);
+
+        Map<String, Object> proposal = Map.of("reason", "Rain", "mission", mission());
+        ticket = act(secondToken, ticket, "PROPOSE_CHANGE", proposal);
+        ticket = act(
+                customerToken,
+                ticket,
+                "REQUEST_CHANGES",
+                Map.of("revisionNo", 2, "content", "Later", "reason", "Busy"));
+        assertProcessor(ticket, second);
+
+        ticket = act(secondToken, ticket, "PROPOSE_CHANGE", proposal);
+        ticket = act(customerToken, ticket, "ACCEPT_CHANGE", Map.of("revisionNo", 3));
+        assertProcessor(ticket, second);
+
+        Map<String, Object> result = Map.of("content", "Done", "outcome", "NOT_COMPLETED", "reason", "Rain");
+        ticket = act(secondToken, ticket, "RESOLVE", result);
+        ticket = act(customerToken, ticket, "REOPEN", Map.of("reason", "Try again"));
+        assertProcessor(ticket, second);
+        assertThat(notified(second.getId()))
+                .contains("PROVIDE_INFORMATION", "REQUEST_CHANGES", "ACCEPT_CHANGE", "REOPEN");
+
+        // Manager phụ trách thu hồi rồi tự hỏi khách thì câu trả lời về lại chính người đó.
+        ticket = act(managerToken, ticket, "RECALL", REASON);
+        ticket = act(managerToken, ticket, "START_REWORK", Map.of());
+        ticket = act(managerToken, ticket, "REQUEST_INFORMATION", Map.of("content", "Which crop?"));
+        ticket = act(customerToken, ticket, "PROVIDE_INFORMATION", Map.of("content", "Rice"));
+        assertProcessor(ticket, manager);
+    }
+
+    @Test
+    void aReplyBeforeAcceptanceAlsoReturnsToTheManagerWhoAsked() throws Exception {
+        UserAccount second = user("second", Role.MANAGER);
+        String secondToken = login(second);
+        JsonNode review = act(managerToken, submitted(), "START_REVIEW", Map.of());
+        JsonNode handed = act(managerToken, review, "ASSIGN", Map.of("recipientId", second.getId()));
+        JsonNode asked = act(secondToken, handed, "REQUEST_INFORMATION", Map.of("content", "Which gate?"));
+        JsonNode answered = act(customerToken, asked, "PROVIDE_INFORMATION", Map.of("content", "North"));
+        assertThat(answered.get("status").asString()).isEqualTo("SUBMITTED");
+        assertProcessor(answered, second);
+        assertThat(act(secondToken, answered, "START_REVIEW", Map.of())
+                        .get("status")
+                        .asString())
+                .isEqualTo("UNDER_REVIEW");
+    }
+
+    @Test
+    void theReplyGoesToTheResponsibleManagerWhenTheOneWhoAskedIsLocked() throws Exception {
+        UserAccount second = user("second", Role.MANAGER);
+        JsonNode handed = act(managerToken, accepted(), "ASSIGN", Map.of("recipientId", second.getId()));
+        JsonNode asked = act(login(second), handed, "REQUEST_INFORMATION", Map.of("content", "Which gate?"));
+        db.update("UPDATE public.user_accounts SET status = 'DISABLED' WHERE id = ?", second.getId());
+        JsonNode answered = act(customerToken, asked, "PROVIDE_INFORMATION", Map.of("content", "North"));
+        assertProcessor(answered, manager);
+        assertThat(notified(manager.getId())).contains("PROVIDE_INFORMATION");
+    }
+
+    /** Khách chỉ thấy Manager phụ trách, nên hỏi bằng tài khoản Manager để biết ai đang giữ phiếu. */
+    private void assertProcessor(JsonNode ticket, UserAccount expected) throws Exception {
+        mvc.perform(get(path(ticket)).header("Authorization", bearer(managerToken)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticket.currentAssigneeId")
+                        .value(expected.getId().toString()));
+    }
+
+    private Map<String, Object> mission() {
+        return Map.of(
+                "fieldId",
+                fieldId,
+                "missionTypeId",
+                missionType,
+                "objective",
+                "Spray the north half",
+                "requestedStartAt",
+                "2099-01-02T06:00:00+07:00",
+                "requestedEndAt",
+                "2099-01-02T11:00:00+07:00");
+    }
+
+    @Test
     void managerCancelsTheWholeTicketUnlessAFlightIsInTheAir() throws Exception {
         JsonNode accepted = accepted();
         UUID ticket = UUID.fromString(accepted.get("id").asString());
