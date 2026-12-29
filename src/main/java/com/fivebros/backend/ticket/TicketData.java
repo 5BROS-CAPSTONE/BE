@@ -443,6 +443,7 @@ class TicketData {
     /**
      * Việc giao phiếu giữa nhân viên luôn là nội bộ, kể cả dòng ghi trước khi có luật này.
      * Ngược lại, nhân viên chỉ thấy phiếu của khách từ lúc khách gửi, không thấy các bước lúc còn nháp.
+     * Gửi thẳng thì lúc tạo và lúc gửi dùng chung một mã yêu cầu, nên không ai thấy dòng tạo bản nháp.
      */
     List<Event> events(UUID ticket, boolean customer) {
         return db.query(
@@ -458,6 +459,7 @@ class TicketData {
                 WHERE e.ticket_id = ? AND (NOT ? OR e.customer_visible AND e.event_type <> 'ASSIGN')
                   AND (? OR t.created_by IS DISTINCT FROM t.customer_id
                        OR e.event_type <> 'DRAFT_CREATED' AND e.occurred_at >= t.submitted_at)
+                  AND (e.event_type <> 'DRAFT_CREATED' OR t.submit_request_id IS DISTINCT FROM t.id)
                 ORDER BY e.occurred_at, e.id
                 """,
                 (rs, row) -> new Event(
