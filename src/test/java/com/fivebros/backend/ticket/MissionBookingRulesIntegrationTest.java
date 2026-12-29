@@ -217,6 +217,35 @@ class MissionBookingRulesIntegrationTest extends ApiIntegrationTest {
     }
 
     @Test
+    void changingOnlyTheSlotOfTodayStillFollowsTheCutoff() throws Exception {
+        LocalDate today = day.minusDays(1);
+        save(mission(MissionSlot.MORNING, day, 10));
+        act(customerToken, "SUBMIT", Map.of());
+        act(managerToken, "START_REVIEW", Map.of());
+        act(managerToken, "ACCEPT", Map.of());
+        act(
+                managerToken,
+                "PROPOSE_CHANGE",
+                Map.of("reason", "Rain", "mission", mission(MissionSlot.AFTERNOON, day, 10)));
+        db.update(
+                "UPDATE public.ticket_requirement_revisions SET requested_start_at = ?, requested_end_at = ? WHERE ticket_id = ?",
+                java.sql.Timestamp.from(MissionSlot.AFTERNOON.startsAt(today)),
+                java.sql.Timestamp.from(MissionSlot.AFTERNOON.endsAt(today)),
+                UUID.fromString(ticket.get("id").asString()));
+        // Kết quả tùy giờ chạy test: trước 07:30 còn nhận ca sáng, sau đó thì không.
+        boolean open = clock.instant()
+                .isBefore(today.atTime(7, 30).atZone(MissionSlot.ZONE).toInstant());
+        var response = action(
+                customerToken,
+                "REQUEST_CHANGES",
+                Map.of("revisionNo", 2, "reason", "Busy", "requestedSlot", "MORNING"));
+        if (open) response.andExpect(status().isOk());
+        else
+            response.andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("MISSION_DATE_IN_PAST"));
+    }
+
+    @Test
     void largePdfsFollowTheAdminLimitWhileImagesStopAtTenMegabytes() throws Exception {
         String large = "x".repeat(11_000_000);
         upload(customerToken, "%PDF-1.7 " + large).andExpect(status().isCreated());

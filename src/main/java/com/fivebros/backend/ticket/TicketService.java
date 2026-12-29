@@ -6,6 +6,7 @@ import static com.fivebros.backend.ticket.TicketStatus.*;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
@@ -591,8 +592,13 @@ class TicketService {
                 event.put("requestedDate", command.requestedDate().toString());
             }
             if (command.requestedSlot() != null) {
-                if (command.requestedDate() != null)
-                    MissionSlot.requireUpcoming(command.requestedSlot().endsAt(command.requestedDate()), now);
+                // Chỉ đổi khung giờ thì vẫn là ngày trong đề xuất; ngày đó đã qua thì không phạt.
+                LocalDate day = command.requestedDate() != null
+                        ? command.requestedDate()
+                        : revision.requestedStartAt.atZone(MissionSlot.ZONE).toLocalDate();
+                if (command.requestedDate() != null
+                        || !day.isBefore(now.atZone(MissionSlot.ZONE).toLocalDate()))
+                    MissionSlot.requireUpcoming(command.requestedSlot().endsAt(day), now);
                 event.put("requestedSlot", command.requestedSlot().name());
             }
             revision.revisionStatus = RequirementRevisionStatus.REJECTED;

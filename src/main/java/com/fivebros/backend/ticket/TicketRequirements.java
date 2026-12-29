@@ -1,6 +1,7 @@
 package com.fivebros.backend.ticket;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -239,22 +240,22 @@ class TicketRequirements {
                 json.readTree(revision.termsSnapshot));
     }
 
-    /** Chỉ kiểm tra khi đổi ngày: giữ ngày cũ thì không phạt vì phiếu đã chờ xử lý vài hôm. */
+    /**
+     * Chỉ kiểm tra khi đổi lịch: giữ lịch cũ thì không phạt vì phiếu đã chờ xử lý vài hôm. Phiếu đã trễ ngày thì đổi ca
+     * trong ngày cũ vẫn được, còn ngày cũ là hôm nay thì ca mới phải còn giờ nhận đặt.
+     */
     void requireBookableIfMoved(Ticket ticket, RequirementRevisionStatus current, MissionInput input, Instant now) {
         if (input.requestedStartAt() == null) return;
-        Instant saved =
-                find(ticket, current).map(revision -> revision.requestedStartAt).orElse(null);
+        LocalDate day = input.requestedStartAt().atZone(MissionSlot.ZONE).toLocalDate();
+        TicketRequirementRevision saved = find(ticket, current).orElse(null);
         boolean sameDay = saved != null
-                && saved.atZone(MissionSlot.ZONE)
-                        .toLocalDate()
-                        .equals(input.requestedStartAt()
-                                .atZone(MissionSlot.ZONE)
-                                .toLocalDate());
-        if (sameDay) return;
-        if (input.requestedEndAt() == null) {
-            MissionSlot.requireNotPast(
-                    input.requestedStartAt().atZone(MissionSlot.ZONE).toLocalDate(), now);
-        } else MissionSlot.requireUpcoming(input.requestedEndAt(), now);
+                && saved.requestedStartAt != null
+                && saved.requestedStartAt.atZone(MissionSlot.ZONE).toLocalDate().equals(day);
+        boolean sameSlot = input.requestedEndAt() == null
+                || (saved != null && input.requestedEndAt().equals(saved.requestedEndAt));
+        if (sameDay && (sameSlot || day.isBefore(now.atZone(MissionSlot.ZONE).toLocalDate()))) return;
+        if (input.requestedEndAt() == null) MissionSlot.requireNotPast(day, now);
+        else MissionSlot.requireUpcoming(input.requestedEndAt(), now);
     }
 
     void validateMissionSubmission(Ticket ticket, MissionInput input) {

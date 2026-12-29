@@ -11,17 +11,20 @@ import com.fivebros.backend.common.error.ApiException;
 
 /** Khách chọn một ngày chưa qua và đúng một khung giờ theo giờ Việt Nam. */
 public enum MissionSlot {
-    MORNING(LocalTime.of(6, 0), LocalTime.of(11, 0)),
-    AFTERNOON(LocalTime.of(13, 0), LocalTime.of(18, 0));
+    MORNING(LocalTime.of(6, 0), LocalTime.of(11, 0), LocalTime.of(7, 30)),
+    AFTERNOON(LocalTime.of(13, 0), LocalTime.of(18, 0), LocalTime.of(14, 0));
 
     static final ZoneId ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
 
     private final LocalTime from;
     private final LocalTime to;
+    /** Giờ chót nhận đặt cho chính hôm đó (BR-27): từ đúng giờ này thì không nhận nữa. */
+    private final LocalTime cutoff;
 
-    MissionSlot(LocalTime from, LocalTime to) {
+    MissionSlot(LocalTime from, LocalTime to, LocalTime cutoff) {
         this.from = from;
         this.to = to;
+        this.cutoff = cutoff;
     }
 
     Instant startsAt(LocalDate day) {
@@ -41,17 +44,26 @@ public enum MissionSlot {
                 HttpStatus.BAD_REQUEST, "INVALID_TIME_SLOT", "Choose one day and either 06:00-11:00 or 13:00-18:00");
     }
 
+    /** Ngày chưa qua và còn ít nhất một khung giờ nhận đặt. */
     static void requireNotPast(LocalDate day, Instant now) {
-        if (day.isBefore(now.atZone(ZONE).toLocalDate())) throw past();
+        requireUpcoming(AFTERNOON.endsAt(day), now);
     }
 
-    /** Đặt trong hôm nay vẫn được, miễn là khung giờ đó chưa kết thúc. */
+    /** Đặt trong hôm nay vẫn được, miễn là chưa tới giờ chót nhận đặt của khung giờ đó. */
     static void requireUpcoming(Instant end, Instant now) {
-        if (!end.isAfter(now)) throw past();
+        LocalDate day = end.atZone(ZONE).toLocalDate();
+        Instant closes = end;
+        for (MissionSlot slot : values()) {
+            if (slot.endsAt(day).equals(end))
+                closes = day.atTime(slot.cutoff).atZone(ZONE).toInstant();
+        }
+        if (!now.isBefore(closes)) throw past();
     }
 
     private static ApiException past() {
         return new ApiException(
-                HttpStatus.BAD_REQUEST, "MISSION_DATE_IN_PAST", "Choose a day and time slot that have not passed");
+                HttpStatus.BAD_REQUEST,
+                "MISSION_DATE_IN_PAST",
+                "Choose a day and time slot that are still open for booking");
     }
 }
