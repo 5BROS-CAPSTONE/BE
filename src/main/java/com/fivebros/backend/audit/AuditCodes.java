@@ -80,6 +80,11 @@ public final class AuditCodes {
         public static final String MARK_READ = "MARK_READ";
         public static final String UPLOAD_DOCUMENT = "UPLOAD_DOCUMENT";
         public static final String REMOVE_DOCUMENT = "REMOVE_DOCUMENT";
+        /** Mở hoặc tải một tài liệu của phiếu, vì file có thể chứa thông tin cá nhân của khách. */
+        public static final String DOWNLOAD_DOCUMENT = "DOWNLOAD_DOCUMENT";
+
+        public static final String CONSENT_GIVEN = "CONSENT_GIVEN";
+        public static final String CONSENT_DECLINED = "CONSENT_DECLINED";
         public static final String DRONE_STATUS_CHANGE = "DRONE_STATUS_CHANGE";
         public static final String MAINTENANCE_START = "MAINTENANCE_START";
         public static final String MAINTENANCE_CLOSE = "MAINTENANCE_CLOSE";

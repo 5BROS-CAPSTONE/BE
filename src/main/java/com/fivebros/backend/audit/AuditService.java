@@ -13,6 +13,7 @@ import java.util.stream.Collectors;
 import jakarta.persistence.criteria.Predicate;
 import jakarta.persistence.criteria.Subquery;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -52,12 +53,19 @@ public class AuditService {
     private final UserAccountRepository users;
     private final ObjectMapper json;
     private final Clock clock;
+    private final ApplicationEventPublisher publisher;
 
-    public AuditService(AuditEventRepository events, UserAccountRepository users, ObjectMapper json, Clock clock) {
+    public AuditService(
+            AuditEventRepository events,
+            UserAccountRepository users,
+            ObjectMapper json,
+            Clock clock,
+            ApplicationEventPublisher publisher) {
         this.events = events;
         this.users = users;
         this.json = json;
         this.clock = clock;
+        this.publisher = publisher;
     }
 
     /** Ghi một thao tác, người thực hiện lấy từ phiên đăng nhập hiện tại. */
@@ -103,6 +111,10 @@ public class AuditService {
                 toJson(after),
                 reason,
                 clock.instant()));
+        // Đọc thông báo hay mở file không đổi gì trên phiếu, nên không báo cho người khác.
+        if (ticketId != null && !Entity.NOTIFICATION.equals(entityType) && !Action.DOWNLOAD_DOCUMENT.equals(action)) {
+            publisher.publishEvent(new TicketActivity(ticketId));
+        }
     }
 
     /** Ghi trong transaction riêng, giữ lại dòng nhật ký kể cả khi thao tác gốc bị từ chối và rollback. */
