@@ -1,6 +1,9 @@
 package com.fivebros.backend.ticket;
 
+import java.util.Collection;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -46,6 +49,17 @@ public class TicketAccessService {
     /** Được mở phiếu và trao đổi trên phiếu. Manager đã giao phiếu đi vẫn qua được bước này. */
     public void requireView(UUID actorId, UUID ticketId) {
         requireView(actorId, find(ticketId));
+    }
+
+    /** Những người trong danh sách được xem phiếu này; tài khoản đã khóa hoặc đã xóa thì bỏ qua. */
+    public Set<UUID> viewersAmong(Collection<UUID> people, UUID ticketId) {
+        Ticket ticket = tickets.findById(ticketId).orElse(null);
+        if (ticket == null) return Set.of();
+        return users.findAllById(people).stream()
+                .filter(UserAccount::isActive)
+                .filter(user -> canView(user.getRoles().iterator().next(), user.getId(), ticket))
+                .map(UserAccount::getId)
+                .collect(Collectors.toSet());
     }
 
     /** Dùng khi service đã đọc hoặc khóa phiếu trong cùng transaction. */
