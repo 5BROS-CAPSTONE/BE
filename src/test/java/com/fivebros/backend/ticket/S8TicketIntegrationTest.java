@@ -178,6 +178,12 @@ class S8TicketIntegrationTest extends ApiIntegrationTest {
         mvc.perform(get(path() + "/attachments/" + documentId).header("Authorization", bearer(customerToken)))
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_PDF));
+        assertThat(db.queryForObject(
+                        "SELECT count(*) FROM public.audit_events WHERE action_code = 'DOWNLOAD_DOCUMENT'"
+                                + " AND actor_role = 'CUSTOMER' AND after_data->>'attachmentId' = ?",
+                        Integer.class,
+                        documentId))
+                .isEqualTo(1);
         mvc.perform(post(path() + "/attachments/" + documentId + "/remove")
                         .param("version", Long.toString(v))
                         .header("Authorization", bearer(customerToken)))

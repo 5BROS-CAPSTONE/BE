@@ -116,9 +116,10 @@ class TicketAttachments {
         return data.attachments(id, customer, null);
     }
 
-    @Transactional(readOnly = true)
+    /** Không để readOnly, vì mỗi lần mở file đều ghi nhật ký. */
+    @Transactional
     public Download download(UUID id, UUID attachment, UUID actor, boolean customer) {
-        tickets.visible(id, actor);
+        Ticket ticket = tickets.visible(id, actor);
         var item = metadata(id, attachment, customer);
         var type = DocumentType.from(MediaType.parseMediaType(data.attachmentMime(attachment)));
         Resource resource;
@@ -128,6 +129,8 @@ class TicketAttachments {
             throw unavailable(e);
         }
         if (resource == null) throw missing();
+        tickets.audit(
+                ticket, actor, AuditCodes.Action.DOWNLOAD_DOCUMENT, null, Map.of("attachmentId", attachment), null);
         return new Download(item, resource, type.mediaType);
     }
 
