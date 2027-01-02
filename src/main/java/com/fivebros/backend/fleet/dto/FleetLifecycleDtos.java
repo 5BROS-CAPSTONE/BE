@@ -118,6 +118,7 @@ public final class FleetLifecycleDtos {
             UUID droneId,
             String status,
             String description,
+            Instant recordedAt,
             LocalDate startedOn,
             LocalDate endedOn,
             UUID openedBy,
