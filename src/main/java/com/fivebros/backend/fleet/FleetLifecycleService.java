@@ -125,7 +125,7 @@ class FleetLifecycleService {
     PageResponse<MaintenanceResponse> maintenanceHistory(UUID id, int page, int size) {
         if (!drones.existsById(id)) throw missingDrone();
         var periods = maintenance.findAllByDroneId(
-                id, PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "startedAt", "id")));
+                id, PageRequest.of(page, size, Sort.by(Sort.Direction.DESC, "recordedAt", "id")));
         var names = records.actorNames(periods.stream().flatMap(p -> Stream.of(p.openedBy, p.closedBy)));
         return PageResponse.from(periods.map(period -> maintenanceResponse(period, names)));
     }
@@ -150,8 +150,9 @@ class FleetLifecycleService {
         period.recordedAt = now;
         entities.persist(period);
         entities.flush();
-        if (drone.status == DroneStatus.AVAILABLE) {
-            transition(drone, DroneStatus.UNAVAILABLE, "MAINTENANCE", null, actor, now, period.id);
+        boolean wasAvailable = drone.status == DroneStatus.AVAILABLE;
+        transition(drone, DroneStatus.UNAVAILABLE, "MAINTENANCE", null, actor, now, period.id);
+        if (wasAvailable) {
             impact.invalidate(id, false, true, "MAINTENANCE_STARTED", actor, now);
         }
         MaintenanceResponse after = maintenanceResponse(period);
@@ -167,6 +168,10 @@ class FleetLifecycleService {
             throw conflict("MAINTENANCE_ALREADY_CLOSED", "The maintenance period is already closed");
         }
         requireStatus(drone, DroneStatus.UNAVAILABLE);
+        if (request.endedOn().isAfter(LocalDate.now(clock))) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST, "INVALID_MAINTENANCE_DATES", "End date cannot be in the future");
+        }
         Instant ended = toInstant(request.endedOn());
         if (request.endedOn().isBefore(toDate(period.startedAt))) {
             throw new ApiException(
@@ -246,6 +251,7 @@ class FleetLifecycleService {
                 org.hibernate.Hibernate.unproxy(period.drone, Drone.class).id,
                 period.status.name(),
                 period.workDescription,
+                period.recordedAt,
                 toDate(period.startedAt),
                 toDate(period.endedAt),
                 period.openedBy,

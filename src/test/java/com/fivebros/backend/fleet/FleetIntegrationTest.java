@@ -467,11 +467,37 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         postBody(technician, drone + "/available", Map.of("version", 0))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("DRONE_BATTERIES_INCOMPLETE"));
+        var first = read(postBody(
+                        technician,
+                        drone + "/maintenance",
+                        Map.of(
+                                "description",
+                                "Inspect battery slots",
+                                "startedOn",
+                                LocalDate.now(clock).toString()))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.recordedAt").isNotEmpty())
+                .andReturn()
+                .getResponse()
+                .getContentAsString());
+        getBody(manager, drone + "/lifecycle")
+                .andExpect(jsonPath("$.unavailableReasonCode").value("MAINTENANCE"));
+        getBody(manager, drone + "/lifecycle")
+                .andExpect(jsonPath("$.history[0].reasonCode").value("MAINTENANCE"));
+        postBody(
+                        technician,
+                        drone + "/maintenance/" + first.get("id").asString() + "/close",
+                        Map.of(
+                                "result",
+                                "COMPLETED",
+                                "endedOn",
+                                LocalDate.now(clock).toString()))
+                .andExpect(status().isOk());
         installBattery(id, profileId);
-        postBody(technician, drone + "/available", Map.of("version", 0))
+        postBody(technician, drone + "/available", Map.of("version", 2))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AVAILABLE"));
-        postBody(technician, drone + "/unavailable", Map.of("version", 1)).andExpect(status().isBadRequest());
+        postBody(technician, drone + "/unavailable", Map.of("version", 3)).andExpect(status().isBadRequest());
         String day = LocalDate.now(clock).toString();
         var start = Map.of("description", "Inspect the frame", "startedOn", day);
         postBody(manager, drone + "/maintenance", start).andExpect(status().isForbidden());
@@ -488,7 +514,16 @@ class FleetIntegrationTest extends ApiIntegrationTest {
                 .getContentAsString());
         String maintenance = drone + "/maintenance/" + opened.get("id").asString();
         postBody(technician, drone + "/maintenance", start).andExpect(status().isConflict());
-        postBody(technician, drone + "/available", Map.of("version", 2)).andExpect(status().isConflict());
+        postBody(technician, drone + "/available", Map.of("version", 4)).andExpect(status().isConflict());
+        postBody(
+                        technician,
+                        maintenance + "/close",
+                        Map.of(
+                                "result",
+                                "COMPLETED",
+                                "endedOn",
+                                LocalDate.now(clock).plusDays(1).toString()))
+                .andExpect(status().isBadRequest());
         postBody(technician, maintenance + "/close", Map.of("result", "INCOMPLETE", "endedOn", day))
                 .andExpect(status().isBadRequest());
         var close = Map.of(
@@ -504,7 +539,7 @@ class FleetIntegrationTest extends ApiIntegrationTest {
         getBody(manager, drone).andExpect(jsonPath("$.status").value("AVAILABLE"));
         postBody(technician, "/uav-profiles/" + profileId + "/retire", Map.of("version", 0))
                 .andExpect(status().isConflict());
-        postBody(technician, drone + "/retire", Map.of("version", 3))
+        postBody(technician, drone + "/retire", Map.of("version", 5))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("RETIRED"))
                 .andExpect(jsonPath("$.batteryInstallation.batteryIds.length()").value(0));
